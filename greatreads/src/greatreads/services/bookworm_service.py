@@ -107,6 +107,7 @@ WISHLIST_ACQUIRE = {
     "on_hold": "🎟️ Placed a hold on {t}{lib}",
     "on_hold_existing": "🎟️ {t} is already on hold",
     "no_match": "🔎 {t} isn't on Libby{n}",
+    "owned": "📚 Skipped {t}: it's already in your library",
     "unavailable": "🚫 {t} isn't in any of our libraries",
     "at_hold_limit": "⏳ {t}: cards are full",
     "at_loan_limit": "⏳ {t}: cards are full",
