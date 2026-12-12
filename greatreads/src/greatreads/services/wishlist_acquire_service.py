@@ -40,7 +40,8 @@ from ..models.external_import import ExternalImport
 from ..models.inventory import Inventory
 from ..models.reading import Reading
 from ..models.wishlist_acquire import WishlistAcquireState
-from ..routes.libby import LIBBY_ENGINE_URL, _core_tokens, _title_sim, _tokens
+from ..routes.libby import (LIBBY_ENGINE_URL, _build_owned_index, _core_tokens, _match_owned,
+                            _title_sim, _tokens)
 from . import card_budget as cb          # (#357) shared library-card borrow budget
 from . import libby_autofulfill_service as af
 from .event_log_service import log_event
@@ -67,14 +68,16 @@ FAILED = "failed"
 NO_MATCH = "no_match"
 ENGINE_UNREACHABLE = "engine_unreachable"   # (#349) the Libby engine didn't answer; short backoff
 BUDGET_WAIT = "budget_wait"                 # (#357) available, but no card has borrow budget left; not the book's fault
+OWNED = "owned"                             # (#415) GreatReads already owns it in this format; skipped
 STATUSES = [NEVER_TRIED, ACQUIRED, ON_HOLD, UNAVAILABLE, AT_HOLD_LIMIT, AT_LOAN_LIMIT,
-            FORMAT_BLOCKED, FAILED, NO_MATCH, ENGINE_UNREACHABLE, BUDGET_WAIT]
+            FORMAT_BLOCKED, FAILED, NO_MATCH, ENGINE_UNREACHABLE, BUDGET_WAIT, OWNED]
 
 FORMATS = ["ebook", "audiobook"]          # ebook first (#297)
 
 # Backoffs.
 UNAVAILABLE_BACKOFF = timedelta(days=21)
 NO_MATCH_BACKOFF = timedelta(days=30)
+OWNED_RECHECK = timedelta(days=30)      # (#415) re-check in case ownership drifts
 AT_LIMIT_BACKOFF = timedelta(days=1)
 FORMAT_BLOCKED_BACKOFF = timedelta(days=3)
 FAILED_BACKOFF_BASE = timedelta(hours=1)
@@ -392,6 +395,8 @@ def _record(db: Session, book: Book, fmt: str, status: str, reason: str, *,
         st.next_attempt_at = now + UNAVAILABLE_BACKOFF
     elif status == NO_MATCH:
         st.next_attempt_at = now + NO_MATCH_BACKOFF
+    elif status == OWNED:
+        st.next_attempt_at = now + OWNED_RECHECK
     elif status in (AT_HOLD_LIMIT, AT_LOAN_LIMIT):
         st.next_attempt_at = now + AT_LIMIT_BACKOFF
     elif status == FORMAT_BLOCKED:
@@ -475,6 +480,13 @@ def _card_usage(cards: list, holds: list, loans: list) -> dict:
     return out
 
 
+def _owned_in_format(db: Session, title: str, author: str, fmt: str) -> dict | None:
+    """(#415) The owned GreatReads book matching (title, author) in ``fmt``, or None."""
+    index = [b for b in _build_owned_index(db)
+             if b.get("owned_audio" if fmt == "audiobook" else "owned_ebook")]
+    return _match_owned(title, author, index) if index else None
+
+
 def _attempt(db: Session, book: Book, fmt: str) -> dict:
     title = (book.title or "").strip()
     author = book.author or ""
@@ -506,13 +518,15 @@ def _attempt(db: Session, book: Book, fmt: str) -> dict:
         return _outcome(db, book, fmt, NO_MATCH,
                         f"not found on Libby (searched {len(rows)} result(s); none match title and author)",
                         results=len(rows))
-    # (#297) Rows the engine flags inLibrary are already ours (local-library check, same
-    # flag routes/libby.py and #179 use): never act on them.
-    matched = [r for r in matched_all if not r.get("inLibrary")]
-    if not matched:
-        return _outcome(db, book, fmt, NO_MATCH,
-                        "matching result(s) are flagged inLibrary (already owned) — skipped",
-                        results=len(rows))
+    # (#415) "Already owned" is GreatReads' own title+author match in THIS format, not the
+    # engine's inLibrary flag: that's a fuzzy Calibre match that same-author lookalikes trip
+    # (Grapes of Wrath read as owned off East of Eden). libby_check.js distrusts it too.
+    owned = _owned_in_format(db, title, author, fmt)
+    if owned:
+        return _outcome(db, book, fmt, OWNED,
+                        f"already in your library as {fmt} (GreatReads book {owned['book_id']}) — skipped",
+                        results=len(rows), level="info")
+    matched = matched_all
     # (#349) An unpublished book (no date / future date) is only ever HELD, and only on an
     # exact title match: a fuzzy hit on a placeholder is how a knock-off got borrowed.
     unpublished = _is_unpublished(book)
