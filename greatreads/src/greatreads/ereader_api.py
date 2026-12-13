@@ -2134,7 +2134,9 @@ def _safe_media_path(p):
 def ambient_tracks():
     """List ambient tracks (id + display name)."""
     d = _load_ambient()
-    return {'tracks': [{'id': k, 'name': v.get('name', k)} for k, v in d.items()]}
+    tracks = [{'id': k, 'name': v.get('name', k)} for k, v in d.items()]
+    tracks.sort(key=lambda t: (t['name'] or '').casefold())   # #418: hundreds now; alphabetical
+    return {'tracks': tracks}
 
 _HOST_MEDIA_ROOT = '/mnt/boston/media'   # host path of the MEDIA_ROOT mount
 _AMBIENT_SEPS = ('\uff5c', '|', '\u2013', '\u2014', '\u29f8', '/', ':', '\uff1a', ' - ')
@@ -2146,6 +2148,10 @@ def _ambient_short_title(s):
     s = re.sub(r'\[[^\]]*\]|\([^)]*\)|\uff08[^\uff09]*\uff09|\u3010[^\u3011]*\u3011', ' ', s)
     s = re.sub(r'#\w+', ' ', s)
     s = re.sub(r'\s+', ' ', s).strip()
+    # #418: drop leading decoration ("👑 Kirby ...") so the emoji cut below doesn't
+    # land at index 0 and fall back to the whole untrimmed title.
+    while s and (s[0].isspace() or (ord(s[0]) > 0x2500 and unicodedata.category(s[0]) in ('So', 'Sk', 'Mn', 'Cf'))):
+        s = s[1:]
     full = s
     cut = len(s)
     for sep in _AMBIENT_SEPS:
@@ -2205,15 +2211,72 @@ async def ambient_add(request: Request):
                     return {'id': k, 'name': v.get('name', k), 'created': False}
             except Exception:
                 continue
-        tid = uuid.uuid4().hex[:10]
-        entry = {'name': name, 'path': safe}
-        if source_title:
-            entry['source_title'] = source_title
-        if source_url:
-            entry['source_url'] = source_url
-        d[tid] = entry
+        tid = _ambient_insert(d, safe, name, source_title, source_url)
         _save_ambient(d)
     return {'id': tid, 'name': name, 'created': True}
+
+def _ambient_insert(d, safe, name, source_title='', source_url=''):
+    """Add one track entry to the loaded dict d (caller holds the lock and saves)."""
+    tid = uuid.uuid4().hex[:10]
+    entry = {'name': name, 'path': safe}
+    if source_title:
+        entry['source_title'] = source_title
+    if source_url:
+        entry['source_url'] = source_url
+    d[tid] = entry
+    return tid
+
+# #418: YouTube downloads land here; nothing used to register them, so the picker
+# never saw them. Long files only: the reading picker wants background mixes, not
+# 3-minute songs (Brandon's call to widen this).
+AMBIENT_SCAN_DIR = os.path.join(MEDIA_ROOT, 'downloads', 'youtube')
+AMBIENT_SCAN_MIN_BYTES = 40_000_000
+AMBIENT_SCAN_SETTLE_SECONDS = 300    # skip files still being written
+
+def ambient_scan(scan_dir=None, min_bytes=AMBIENT_SCAN_MIN_BYTES, now=None):
+    """Register every long audio file under scan_dir that isn't a track yet.
+    Idempotent by real path. Returns {'scanned', 'created', 'names'}."""
+    scan_dir = scan_dir or AMBIENT_SCAN_DIR
+    now = now if now is not None else time.time()
+    found = []
+    for dp, _dirs, files in os.walk(scan_dir):
+        for f in files:
+            low = f.lower()
+            if not low.endswith(_AMBIENT_AUDIO_EXTS) or '.temp.' in low or '.part' in low:
+                continue
+            p = os.path.realpath(os.path.join(dp, f))
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            if st.st_size < min_bytes or now - st.st_mtime < AMBIENT_SCAN_SETTLE_SECONDS:
+                continue
+            found.append(p)
+    created = []
+    with _ambient_lock:
+        d = _load_ambient()
+        have = set()
+        for v in d.values():
+            try:
+                have.add(os.path.realpath(v.get('path', '')))
+            except Exception:
+                pass
+        for p in sorted(found):
+            if p in have:
+                continue
+            stem = os.path.splitext(os.path.basename(p))[0]
+            name = _ambient_short_title(stem) or stem
+            _ambient_insert(d, p, name, source_title=stem)
+            have.add(p)
+            created.append(name)
+        if created:
+            _save_ambient(d)
+    return {'scanned': len(found), 'created': len(created), 'names': created[:20]}
+
+@router.post('/api/ambient/scan')
+def ambient_scan_route():
+    """Run the download-folder scan now (the scheduler runs it every 30 min)."""
+    return ambient_scan()
 
 @router.put('/api/ambient/tracks/{track_id}')
 async def ambient_rename(track_id: str, request: Request):

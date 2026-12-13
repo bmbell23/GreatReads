@@ -1450,6 +1450,9 @@
         <div class="setting-group">
             <span class="setting-label">Ambient</span>
             <div class="setting-controls">
+                <input type="search" class="font-select" id="ambient-track-search" placeholder="Search tracks"
+                       autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"
+                       oninput="_ambFilter(this.value)" style="margin-bottom:6px;">
                 <select class="font-select" id="ambient-track-select" onchange="setAmbientTrack(this.value)"></select>
             </div>
         </div>
@@ -1938,6 +1941,19 @@
             } catch (_) {}
             _ambLoadTrack(tid, true);
         }
+        // #418: hundreds of tracks now, so the dropdown is filtered by a search box.
+        let _ambTracks = [];
+        const _ambEsc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        function _ambFilter(q) {
+            const sel = document.getElementById('ambient-track-select');
+            if (!sel) return;
+            const cur = localStorage.getItem(_ambKT) || sel.value;
+            const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+            const hits = _ambTracks.filter(t => t.id === cur ||
+                words.every(w => String(t.name).toLowerCase().includes(w)));
+            sel.innerHTML = hits.map(t => `<option value="${_ambEsc(t.id)}">${_ambEsc(t.name)}</option>`).join('');
+            if (cur && hits.some(t => t.id === cur)) sel.value = cur;
+        }
         async function initAmbient() {
             _ambAudio = document.getElementById('ambient-audio');
             if (!_ambAudio) return;
@@ -1955,7 +1971,8 @@
             let tracks = [];
             try { tracks = ((await (await fetch(AMBIENT_API + '/tracks')).json()).tracks) || []; } catch (_) {}
             const sel = document.getElementById('ambient-track-select');
-            if (sel) sel.innerHTML = tracks.map(t => `<option value="${t.id}">${t.name}</option>`).join('');
+            _ambTracks = tracks;
+            if (sel) sel.innerHTML = tracks.map(t => `<option value="${_ambEsc(t.id)}">${_ambEsc(t.name)}</option>`).join('');
             let tid = localStorage.getItem(_ambKT) || localStorage.getItem(_ambKL);
             // Fall back to the first track if the saved one was deleted/renamed away.
             if (tid && !tracks.some(t => t.id === tid)) tid = null;
