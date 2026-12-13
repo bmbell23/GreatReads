@@ -69,6 +69,18 @@ class ForwardedPrefixMiddleware(BaseHTTPMiddleware):
 # Scheduled jobs raise on failure; services.job_status.tracked() logs the traceback,
 # records the run and writes a scheduler/job_failed event (#341).
 
+def _ambient_scan():
+    """Scheduled job (#418): register new YouTube background-music downloads."""
+    from .ereader_api import ambient_scan
+    res = ambient_scan()
+    if res["created"]:
+        logger.info("Ambient scan: %d new track(s): %s", res["created"], ", ".join(res["names"]))
+        from .services.event_log_service import log_event
+        log_event("ambient", "tracks_added", level="success",
+                  title=f"{res['created']} background track(s)", detail=res)
+    return res
+
+
 def _midnight_recalculate():
     """Scheduled job: recalculate all reading chains at midnight MT."""
     db = SessionLocal()
@@ -358,6 +370,16 @@ async def lifespan(app: FastAPI):
             id="chapter_alignment_refresh",
             replace_existing=True,
             next_run_time=datetime.now() + timedelta(minutes=4),
+            coalesce=True,
+            max_instances=1,
+        )
+        # Background-music downloads (#418): register new long YouTube audio files.
+        scheduler.add_job(
+            tracked("ambient_scan", _ambient_scan, quiet=True),
+            IntervalTrigger(minutes=int(os.environ.get("AMBIENT_SCAN_INTERVAL_MIN", "30"))),
+            id="ambient_scan",
+            replace_existing=True,
+            next_run_time=datetime.now() + timedelta(minutes=2),
             coalesce=True,
             max_instances=1,
         )
