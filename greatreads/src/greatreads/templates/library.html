@@ -838,7 +838,7 @@ function createBookCard(book) {
     `.trim();
 
     const coverInner = book.cover
-        ? `<img src="${window.APP_BASE_PATH}/static/covers/${book.id}.jpg?v=${book.cover_version || 0}" alt="${book.title}" loading="lazy" decoding="async" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+        ? `<img src="${window.APP_BASE_PATH}/api/covers/grid/${book.id}?v=${book.cover_version || 0}" alt="${book.title}" loading="lazy" decoding="async" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
            <i class="fas fa-book book-cover-fallback" style="display:none;"></i>`
         : `<i class="fas fa-book book-cover-fallback"></i>`;
 

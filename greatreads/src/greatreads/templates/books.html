@@ -1521,7 +1521,7 @@ async function injectAuthorReads(author) {
         const base = window.APP_BASE_PATH || '';
         const rows = d.books.map(b => {
             const cover = b.has_cover
-                ? `<img src="${base}/static/covers/${b.id}.jpg?v=${b.cover_version || 0}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"><i class="fas fa-book" style="display:none;color:#adb5bd;"></i>`
+                ? `<img src="${base}/api/covers/grid/${b.id}?v=${b.cover_version || 0}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"><i class="fas fa-book" style="display:none;color:#adb5bd;"></i>`
                 : `<i class="fas fa-book" style="color:#adb5bd;"></i>`;
             const sub = b.series ? `<div class="text-muted text-truncate" style="font-size:.7rem;">${b.series}${b.series_number != null ? ' #' + b.series_number : ''}</div>` : '';
             return `<div class="col-6 col-md-4"><div class="d-flex align-items-center gap-2 mb-1">

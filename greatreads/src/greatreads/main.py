@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware, DEFAULT_EXCLUDED_CONTENT_TYPES
 from starlette.middleware.base import BaseHTTPMiddleware
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -62,7 +63,10 @@ class ForwardedPrefixMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         # Dynamic HTML pages + API JSON must never be served stale (recurring stale-page
         # issue). Static assets/covers are excluded above and keep their own long cache.
-        response.headers["Cache-Control"] = "no-store"
+        # A route that sets its own Cache-Control (cover thumbs, Calibre/ABS covers,
+        # audio tracks) keeps it: overwriting those made every cover re-download (#420).
+        if "cache-control" not in response.headers:
+            response.headers["Cache-Control"] = "no-store"
         return response
 
 
@@ -434,6 +438,22 @@ app.add_middleware(
 # Add middleware for handling forwarded prefix
 app.add_middleware(ForwardedPrefixMiddleware)
 
+# gzip text responses (#420): the TBR list goes 787 KB -> ~58 KB on the wire.
+# Starlette already skips images/audio/video; ebook and binary downloads are
+# excluded too so Range requests and Content-Length stay intact.
+app.add_middleware(
+    GZipMiddleware,
+    minimum_size=1024,
+    compresslevel=6,
+    exclude_content_types=DEFAULT_EXCLUDED_CONTENT_TYPES + (
+        "application/epub+zip",
+        "application/octet-stream",
+        "application/pdf",
+        "application/x-mobipocket-ebook",
+        "application/vnd.amazon.ebook",
+    ),
+)
+
 # Mount static files
 # In Docker mode, mount covers directory separately since it's in /app/data
 # IMPORTANT: Mount covers BEFORE general static to ensure it takes precedence
@@ -596,6 +616,36 @@ async def cover_thumbnail(book_id: int):
 
     resp = FileResponse(thumb_path, media_type="image/jpeg")
     resp.headers["Cache-Control"] = "public, max-age=604800"  # 7 days
+    return resp
+
+
+def _grid_thumb_dirs() -> tuple[Path, Path]:
+    """(source covers dir, grid thumbs dir); a function so tests can point it elsewhere."""
+    covers = settings.covers_dir
+    return covers, covers.parent / "covers_thumb" / "grid"
+
+
+@app.get("/api/covers/grid/{book_id}")
+def cover_grid_thumbnail(book_id: int):
+    """Grid-sized (360 px wide) JPEG of a book cover for the Library/TBR cards (#420).
+
+    A sync ``def`` on purpose: Pillow runs in the threadpool, not on the event
+    loop (#389). Callers add ``?v=<cover_version>``, so the response can be
+    cached for a year; a newer source file regenerates the thumb on disk too.
+    """
+    from .cover_thumbs import grid_thumb_path
+
+    covers_dir, thumbs_dir = _grid_thumb_dirs()
+    try:
+        path = grid_thumb_path(book_id, covers_dir, thumbs_dir)
+    except Exception:
+        logger.exception("grid thumb failed for book %s; serving the original", book_id)
+        src = covers_dir / f"{book_id}.jpg"
+        path = src if src.exists() else None
+    if path is None:
+        return Response(status_code=404)
+    resp = FileResponse(path, media_type="image/jpeg")
+    resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return resp
 
 
