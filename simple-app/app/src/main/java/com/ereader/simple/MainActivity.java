@@ -236,6 +236,20 @@ public class MainActivity extends Activity {
             getWindow().setAttributes(layoutParams);
         }
 
+        // #432: under BEHAVIOR_DEFAULT a system gesture in the reader (edge-swipe
+        // back, swipe from the bottom) fires AND reveals the hidden nav bar, which
+        // then stays. Watch the insets and tuck the gesture pill away again.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
+                if (sReaderOpen && !systemBarsRequested
+                        && insets.isVisible(WindowInsets.Type.navigationBars())) {
+                    v.removeCallbacks(rehideNavBar);
+                    v.postDelayed(rehideNavBar, REHIDE_NAV_DELAY_MS);
+                }
+                return v.onApplyWindowInsets(insets);
+            });
+        }
+
         // #210/#240: re-apply page-driven window state that lived on the previous
         // activity's window (recreation gets a fresh window with default flags) —
         // keep-awake + the physical-session screen brightness — BEFORE the WebView
@@ -1347,6 +1361,15 @@ public class MainActivity extends Activity {
             applyImmersive();
         }
     }
+
+    // #432: how long a gesture-revealed nav bar stays before the reader hides it.
+    private static final long REHIDE_NAV_DELAY_MS = 1500;
+
+    // Re-checks state at fire time: the reader may have closed, or the web UI
+    // may have asked for the bars (keyboard / menu) in the meantime.
+    private final Runnable rehideNavBar = () -> {
+        if (sReaderOpen && !systemBarsRequested && hasWindowFocus()) applyImmersive();
+    };
 
     private void applyImmersive() {
         // Hide the STATUS bar; keep the navigation bar (gesture pill) visible
