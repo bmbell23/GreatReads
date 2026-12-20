@@ -12,6 +12,15 @@
     <title>GreatReads — Reader</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png?v=8">
     <link rel="apple-touch-icon" href="/icon-192.png?v=8">
+    <script>
+        // #422: apply the saved reading theme before first paint (no white flash).
+        (function () {
+            var t = 'light';
+            try { t = localStorage.getItem('ereader.theme') || 'light'; } catch (e) {}
+            if (t !== 'sepia' && t !== 'dark') t = 'light';
+            document.documentElement.setAttribute('data-reader-theme', t);
+        })();
+    </script>
     <style>
         * {
             margin: 0;
@@ -1304,6 +1313,101 @@
             user-select: none;
             pointer-events: none;
         }
+
+        /* ---------- Reading themes (#422): Light (default) / Sepia / Dark ----------
+           The theme lives on <html data-reader-theme>, set from localStorage by the
+           inline script in <head> before first paint (no white flash). Only colours
+           change, never metrics, so switching never re-paginates.
+           - Reading surface + floating chrome: explicit colours per theme.
+           - Book content: publisher colours are flattened to the theme's text colour
+             (Sepia/Dark only) so a hard-coded `color:#000` can't vanish on dark.
+           - Full-screen panels (TOC, summary, search, lists, wiki/dictionary), the
+             options menu, the highlight popup and modals have dozens of inline
+             light colours (some built in JS). In Dark they're inverted with a hue
+             rotation, which keeps the purple accents purple, and their images are
+             inverted back so covers/photos look normal. */
+        html[data-reader-theme="sepia"] body,
+        html[data-reader-theme="sepia"] #reader-container,
+        html[data-reader-theme="sepia"] #epub-reader,
+        html[data-reader-theme="sepia"] #epub-viewport,
+        html[data-reader-theme="sepia"] .loading { background: #f4ecd8; }
+        html[data-reader-theme="sepia"] body,
+        html[data-reader-theme="sepia"] #epub-content { color: #5b4636; }
+        html[data-reader-theme="sepia"] #epub-content * { color: inherit !important; background-color: transparent !important; }
+        html[data-reader-theme="sepia"] #epub-content p.epub-scene-break::before,
+        html[data-reader-theme="sepia"] #epub-content div.epub-scene-break::before { color: #5b4636; }
+
+        html[data-reader-theme="dark"] { color-scheme: dark; }
+        html[data-reader-theme="dark"] body,
+        html[data-reader-theme="dark"] #reader-container,
+        html[data-reader-theme="dark"] #epub-reader,
+        html[data-reader-theme="dark"] #epub-viewport,
+        html[data-reader-theme="dark"] .loading { background: #121212; }
+        html[data-reader-theme="dark"] body,
+        html[data-reader-theme="dark"] #epub-content { color: #cfc8bc; }
+        html[data-reader-theme="dark"] .loading { color: #8a857c; }
+        html[data-reader-theme="dark"] #epub-content * {
+            color: inherit !important;
+            background-color: transparent !important;
+            border-color: #3a3631 !important;
+        }
+        html[data-reader-theme="dark"] #epub-content p.epub-scene-break::before,
+        html[data-reader-theme="dark"] #epub-content div.epub-scene-break::before { color: #cfc8bc; }
+        /* Dim pictures a touch so a white plate isn't a flashbang at night. */
+        html[data-reader-theme="dark"] #epub-content img,
+        html[data-reader-theme="dark"] #epub-content svg,
+        html[data-reader-theme="dark"] #pdf-canvas { filter: brightness(0.82); }
+        /* Highlights / selection: softer on dark so light text stays readable. */
+        html[data-reader-theme="dark"] ::highlight(ereader-hl) { background-color: rgba(255, 196, 0, 0.30); }
+        html[data-reader-theme="dark"] ::highlight(search-flash) { background-color: rgba(255, 120, 0, 0.45); }
+        html[data-reader-theme="dark"] #epub-content::selection { background: rgba(255, 196, 0, 0.35); }
+
+        /* Floating chrome on the page. */
+        html[data-reader-theme="dark"] #menu-btn,
+        html[data-reader-theme="dark"] #ambient-btn { color: rgba(255, 255, 255, 0.5); }
+        html[data-reader-theme="dark"] #menu-btn:active,
+        html[data-reader-theme="dark"] #ambient-btn:active { color: rgba(255, 255, 255, 0.85); }
+        html[data-reader-theme="dark"] #reader-toc-btn img,
+        html[data-reader-theme="dark"] #search-btn img { filter: brightness(0) invert(1); }
+        html[data-reader-theme="dark"] #sync-btn .sync-ico { background: #fff; }
+        html[data-reader-theme="dark"] #sync-btn.behind .sync-ico { background: #F59E0B; }
+        html[data-reader-theme="dark"] .status-bar { color: rgba(255, 255, 255, 0.45); }
+        html[data-reader-theme="dark"] #page-progress { color: rgba(255, 255, 255, 0.5) !important; }
+        html[data-reader-theme="dark"] #chapter-end-mark { color: #fff !important; }
+        html[data-reader-theme="dark"] #chapter-end-summary { filter: grayscale(1) invert(1) !important; }
+
+        /* Panels, menu, popups: invert + hue-rotate, images back to normal. */
+        html[data-reader-theme="dark"] #toc-overlay,
+        html[data-reader-theme="dark"] #summary-overlay,
+        html[data-reader-theme="dark"] #search-overlay,
+        html[data-reader-theme="dark"] #navlist-overlay,
+        html[data-reader-theme="dark"] #reader-overlay,
+        html[data-reader-theme="dark"] .reader-controls,
+        html[data-reader-theme="dark"] .hl-popup,
+        html[data-reader-theme="dark"] .hl-settings-modal .card,
+        html[data-reader-theme="dark"] .gr-note-card { filter: invert(1) hue-rotate(180deg); }
+        html[data-reader-theme="dark"] #toc-overlay img,
+        html[data-reader-theme="dark"] #summary-overlay img,
+        html[data-reader-theme="dark"] #search-overlay img,
+        html[data-reader-theme="dark"] #navlist-overlay img,
+        html[data-reader-theme="dark"] #reader-overlay img,
+        html[data-reader-theme="dark"] .hl-popup img { filter: invert(1) hue-rotate(180deg); }
+        /* Inside the inverted menu, flip these back so they look as in Light: the
+           purple icon buttons (white PNG glyphs) and the theme swatches themselves. */
+        html[data-reader-theme="dark"] .reader-controls .icon-btn,
+        html[data-reader-theme="dark"] .reader-controls .theme-btn { filter: invert(1) hue-rotate(180deg); }
+
+        /* Theme picker swatches in Reading Options. */
+        .theme-btn {
+            width: 44px; height: 36px; border-radius: 8px; cursor: pointer;
+            font: 600 15px Georgia, serif; border: 2px solid #ced4da;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .theme-btn + .theme-btn { margin-left: 6px; }
+        .theme-btn[data-theme="light"] { background: #ffffff; color: #212529; }
+        .theme-btn[data-theme="sepia"] { background: #f4ecd8; color: #5b4636; }
+        .theme-btn[data-theme="dark"]  { background: #121212; color: #cfc8bc; }
+        .theme-btn.active { border-color: #8640C0; box-shadow: 0 0 0 2px rgba(134, 64, 192, 0.35); }
     </style>
     <!-- Vendored locally (#23) so the reader works offline — CDN scripts can't
          load with no network, and these get bundled into the APK shell. -->
@@ -1454,6 +1558,15 @@
                        autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"
                        oninput="_ambFilter(this.value)" style="margin-bottom:6px;">
                 <select class="font-select" id="ambient-track-select" onchange="setAmbientTrack(this.value)"></select>
+            </div>
+        </div>
+
+        <div class="setting-group">
+            <span class="setting-label">Theme</span>
+            <div class="setting-controls">
+                <button class="theme-btn" data-theme="light" title="Light" onclick="setReaderTheme('light')">Aa</button>
+                <button class="theme-btn" data-theme="sepia" title="Sepia" onclick="setReaderTheme('sepia')">Aa</button>
+                <button class="theme-btn" data-theme="dark"  title="Dark"  onclick="setReaderTheme('dark')">Aa</button>
             </div>
         </div>
 
@@ -5202,6 +5315,26 @@
             if (on)  on.classList.toggle('active',  hyphenationPref);
             if (off) off.classList.toggle('active', !hyphenationPref);
         }
+        // ---------- Reading theme (#422) ----------------------------------------
+        // Colours only (no re-pagination). Global like font/brightness; the <head>
+        // script applies it before first paint, this keeps the picker in sync.
+        const THEME_KEY = 'ereader.theme';   // 'light' | 'sepia' | 'dark'
+        function currentReaderTheme() {
+            const t = document.documentElement.getAttribute('data-reader-theme');
+            return (t === 'sepia' || t === 'dark') ? t : 'light';
+        }
+        function updateThemeButtons() {
+            const t = currentReaderTheme();
+            document.querySelectorAll('.theme-btn').forEach(b =>
+                b.classList.toggle('active', b.dataset.theme === t));
+        }
+        function setReaderTheme(value) {
+            if (!['light', 'sepia', 'dark'].includes(value)) return;
+            document.documentElement.setAttribute('data-reader-theme', value);
+            try { localStorage.setItem(THEME_KEY, value); } catch (e) {}
+            updateThemeButtons();
+        }
+
         function updateFlip180Buttons() {
             const on  = document.getElementById('flip-on');
             const off = document.getElementById('flip-off');
@@ -8027,6 +8160,7 @@
             const ov = document.createElement('div');
             ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:11000;display:flex;align-items:center;justify-content:center;padding:24px;';
             const card = document.createElement('div');
+            card.className = 'gr-note-card';   // #422: dark theme inverts it
             card.style.cssText = 'background:#fff;border-radius:14px;width:100%;max-width:420px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,0.35);';
             card.innerHTML = '<div style="font-size:16px;font-weight:600;color:#212529;margin-bottom:10px;">Bookmark note</div>';
             const ta = document.createElement('textarea');
@@ -8972,6 +9106,7 @@
             updateAlignButtons();
             updateHyphenButtons();
             updateFlip180Buttons();
+            updateThemeButtons();
         }
 
         // Start (or coalesce) the reading session for this sitting (#57).
