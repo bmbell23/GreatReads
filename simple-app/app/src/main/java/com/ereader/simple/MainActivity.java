@@ -65,6 +65,24 @@ public class MainActivity extends Activity {
     // Static (#210): the preference must survive activity recreation.
     private static boolean systemBarsRequested = false;
 
+    // #426: true while the WebView shows reader.html. The reader hides the
+    // navigation bar too (the white gesture handle glares on the Dark theme);
+    // every other page keeps it visible. Set on each main-frame navigation.
+    private static volatile boolean sReaderOpen = false;
+
+    static boolean isReaderUrl(String url) {
+        return url != null && url.contains("reader.html");
+    }
+
+    // Called from the WebView client on every main-frame navigation.
+    static void onMainUrlChanged(String url) {
+        boolean reader = isReaderUrl(url);
+        if (reader == sReaderOpen) return;
+        sReaderOpen = reader;
+        MainActivity a = cur();
+        if (a != null && !systemBarsRequested) a.runOnUiThread(a::applyImmersive);
+    }
+
     // Weak self-reference so PlaybackService (same process) can route media
     // button / notification actions back into the WebView's <audio> via JS,
     // and so the retained WebView's clients/bridge (#210) always act on the
@@ -996,6 +1014,12 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+            super.doUpdateVisitedHistory(view, url, isReload);
+            onMainUrlChanged(url);   // #426: reader hides the nav bar
+        }
+
+        @Override
         public void onPageFinished(WebView view, String url) {
             // A page loaded successfully. If it came live (not a cached/bundled
             // copy), clear the forced-offline latch so navigation stays live. A
@@ -1325,9 +1349,11 @@ public class MainActivity extends Activity {
     }
 
     private void applyImmersive() {
-        // Hide the STATUS bar only; keep the navigation bar (gesture pill)
-        // visible at all times so Android system gestures (swipe-up home,
-        // edge-swipe back) are always available without summoning the pill.
+        // Hide the STATUS bar; keep the navigation bar (gesture pill) visible
+        // so Android system gestures (swipe-up home, edge-swipe back) work
+        // without summoning the pill. Exception (#426): while a book is open
+        // in reader.html the nav bar is hidden too; a swipe from the bottom
+        // edge reveals it transiently (BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE).
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             // Controller ONLY on API 30+. Mixing the deprecated
             // setSystemUiVisibility() flags here resets the controller's state
@@ -1340,17 +1366,26 @@ public class MainActivity extends Activity {
                 c.setSystemBarsBehavior(
                     WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 c.hide(WindowInsets.Type.statusBars());
-                c.show(WindowInsets.Type.navigationBars());
+                if (sReaderOpen) {
+                    c.hide(WindowInsets.Type.navigationBars());
+                } else {
+                    c.show(WindowInsets.Type.navigationBars());
+                }
             }
         } else {
             // Legacy (< API 30): FLAG_FULLSCREEN + SYSTEM_UI_FLAG_FULLSCREEN
-            // hide the status bar; we deliberately leave navigation visible.
+            // hide the status bar; navigation stays visible except in the
+            // reader (#426), where immersive-sticky hides it until a swipe.
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-            getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_FULLSCREEN
-            );
+                | View.SYSTEM_UI_FLAG_FULLSCREEN;
+            if (sReaderOpen) {
+                flags |= View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            }
+            getWindow().getDecorView().setSystemUiVisibility(flags);
         }
     }
 
