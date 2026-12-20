@@ -66,9 +66,44 @@
         /* #361: the Android shell serves cached pages offline and tags <html> with
            gr-offline. Live-data-only sections opt out with data-offline-hide. */
         html.gr-offline [data-offline-hide] { display: none !important; }
+
+        /* #435: Android (the GreatReads app, HomeForge) gets a slim bottom menu
+           instead of the top bar + hamburger. Desktop keeps the top bar.
+           --gr-inset-bottom is the gesture-bar height: HomeForge sets it exactly;
+           otherwise env() where the WebView reports it, with an 18px floor. */
+        #gr-bottom-nav { display: none; }
+        html.gr-android .bookish-header,
+        html.gr-android .gr-nav-backdrop { display: none !important; }
+        html.gr-android body {
+            padding-top: max(env(safe-area-inset-top, 0px), 8px);
+            padding-bottom: calc(62px + var(--gr-inset-bottom, max(env(safe-area-inset-bottom, 0px), 18px))) !important;
+        }
+        html.gr-android #gr-bottom-nav {
+            position: fixed; left: 0; right: 0; bottom: 0; z-index: 1029; display: flex; /* under modals (1050+) */
+            background: rgba(255, 255, 255, .94);
+            -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+            border-top: 1px solid #e9ecef; box-shadow: 0 -2px 12px rgba(0, 0, 0, .05);
+            padding: 7px 2px calc(2px + var(--gr-inset-bottom, max(env(safe-area-inset-bottom, 0px), 18px)));
+        }
+        #gr-bottom-nav a {
+            flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
+            position: relative; color: #8a929a; text-decoration: none;
+            font-size: 10px; letter-spacing: .02em; -webkit-tap-highlight-color: transparent;
+        }
+        #gr-bottom-nav a i { font-size: 19px; line-height: 22px; }
+        #gr-bottom-nav a.on { color: #6B4BA3; font-weight: 600; }
+        #gr-bottom-nav .gr-bn-dot {
+            display: none; position: absolute; top: -1px; left: calc(50% + 7px);
+            width: 8px; height: 8px; border-radius: 50%; background: #dc3545;
+        }
+        #gr-bottom-nav .gr-bn-dot.show { display: block; }
     </style>
 
     {% block extra_head %}{% endblock %}
+    <script>
+        // #435: tag Android before first paint so the top bar never flashes.
+        if (/Android/i.test(navigator.userAgent)) document.documentElement.classList.add('gr-android');
+    </script>
 </head>
 <body>
     <div id="app-loading" class="app-loading">
@@ -164,6 +199,50 @@
     </nav>
     <!-- Tap-off backdrop for the mobile menu overlay -->
     <div class="gr-nav-backdrop" id="grNavBackdrop" onclick="closeNavMenu()" aria-hidden="true"></div>
+    <!-- #435: Android bottom menu (shown only under html.gr-android). Same links as
+         the top menu; red dots mirror its Store (news) and Settings (update /
+         duplicates) badges. -->
+    <nav id="gr-bottom-nav" aria-label="Main">
+        <a href="{{ url_for('root') }}"><i class="fas fa-house"></i><span>Home</span></a>
+        <a href="{{ url_for('tbr_page') }}"><i class="fas fa-list"></i><span>TBR</span></a>
+        <a href="{{ url_for('journal_page') }}"><i class="fas fa-book-reader"></i><span>Journal</span></a>
+        <a href="{{ url_for('library_page') }}"><i class="fas fa-book"></i><span>Library</span></a>
+        <a href="{{ url_for('books_page') }}"><i class="fas fa-store"></i><span>Store</span><b class="gr-bn-dot" data-dot="news"></b></a>
+        <a href="{{ url_for('stats_page') }}"><i class="fas fa-chart-bar"></i><span>Stats</span></a>
+        <a href="{{ url_for('settings_page') }}"><i class="fas fa-cog"></i><span>Settings</span><b class="gr-bn-dot" data-dot="settings"></b></a>
+    </nav>
+    <script>
+    (function () {
+        var nav = document.getElementById('gr-bottom-nav');
+        if (!nav) return;
+        // Highlight the current page (paths may carry the /greatreads proxy prefix).
+        var p = location.pathname.replace(/\/+$/, '') || '/';
+        var best = null, bestLen = -1;
+        [].forEach.call(nav.querySelectorAll('a'), function (a) {
+            var h = new URL(a.href, location.href).pathname.replace(/\/+$/, '') || '/';
+            var hit = (p === h) || (h !== '/' && h.length > 1 && p.indexOf(h + '/') === 0);
+            if (hit && h.length > bestLen) { best = a; bestLen = h.length; }
+        });
+        if (best) best.classList.add('on');
+        // Mirror the top menu's badges as dots.
+        var visible = function (el) {
+            return !!el && !el.classList.contains('d-none') && el.style.display !== 'none';
+        };
+        var sync = function () {
+            var news = nav.querySelector('[data-dot="news"]');
+            var set = nav.querySelector('[data-dot="settings"]');
+            if (news) news.classList.toggle('show', visible(document.getElementById('newsNavBadge')));
+            if (set) set.classList.toggle('show',
+                visible(document.getElementById('dupNavBadge')) || visible(document.getElementById('gr-update-dot')));
+        };
+        var mo = new MutationObserver(sync);
+        ['newsNavBadge', 'dupNavBadge', 'gr-update-dot'].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) mo.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
+        });
+        sync();
+    })();
+    </script>
     {% else %}
     <!-- Simple header for login page -->
     <nav class="bookish-header">
