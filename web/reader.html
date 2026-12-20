@@ -1338,11 +1338,12 @@
         html[data-reader-theme="sepia"] #epub-content div.epub-scene-break::before { color: #5b4636; }
 
         html[data-reader-theme="dark"] { color-scheme: dark; }
+        /* Dark is true black (#429): on OLED screens #000 pixels are switched off. */
         html[data-reader-theme="dark"] body,
         html[data-reader-theme="dark"] #reader-container,
         html[data-reader-theme="dark"] #epub-reader,
         html[data-reader-theme="dark"] #epub-viewport,
-        html[data-reader-theme="dark"] .loading { background: #121212; }
+        html[data-reader-theme="dark"] .loading { background: #000; }
         html[data-reader-theme="dark"] body,
         html[data-reader-theme="dark"] #epub-content { color: #cfc8bc; }
         html[data-reader-theme="dark"] .loading { color: #8a857c; }
@@ -1406,7 +1407,7 @@
         .theme-btn + .theme-btn { margin-left: 6px; }
         .theme-btn[data-theme="light"] { background: #ffffff; color: #212529; }
         .theme-btn[data-theme="sepia"] { background: #f4ecd8; color: #5b4636; }
-        .theme-btn[data-theme="dark"]  { background: #121212; color: #cfc8bc; }
+        .theme-btn[data-theme="dark"]  { background: #000; color: #cfc8bc; }
         .theme-btn.active { border-color: #8640C0; box-shadow: 0 0 0 2px rgba(134, 64, 192, 0.35); }
     </style>
     <!-- Vendored locally (#23) so the reader works offline — CDN scripts can't
