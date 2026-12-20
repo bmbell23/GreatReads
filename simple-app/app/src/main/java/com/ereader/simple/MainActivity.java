@@ -1352,8 +1352,11 @@ public class MainActivity extends Activity {
         // Hide the STATUS bar; keep the navigation bar (gesture pill) visible
         // so Android system gestures (swipe-up home, edge-swipe back) work
         // without summoning the pill. Exception (#426): while a book is open
-        // in reader.html the nav bar is hidden too; a swipe from the bottom
-        // edge reveals it transiently (BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE).
+        // in reader.html the nav bar (the white gesture handle) is hidden too.
+        // On API 31+ that uses BEHAVIOR_DEFAULT, under which gesture-nav
+        // gestures (swipe-up home, edge back) still fire directly with the
+        // bar hidden, so it's the handle that goes, not the function. API 30
+        // falls back to transient bars (first swipe reveals, second acts).
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             // Controller ONLY on API 30+. Mixing the deprecated
             // setSystemUiVisibility() flags here resets the controller's state
@@ -1363,8 +1366,12 @@ public class MainActivity extends Activity {
             WindowInsetsController c = getWindow().getInsetsController();
             if (c != null) {
                 // Status bar can still be pulled down transiently by a swipe.
-                c.setSystemBarsBehavior(
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                if (sReaderOpen && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_DEFAULT);
+                } else {
+                    c.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
                 c.hide(WindowInsets.Type.statusBars());
                 if (sReaderOpen) {
                     c.hide(WindowInsets.Type.navigationBars());
