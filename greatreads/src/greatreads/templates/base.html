@@ -97,6 +97,9 @@
             width: 8px; height: 8px; border-radius: 50%; background: #dc3545;
         }
         #gr-bottom-nav .gr-bn-dot.show { display: block; }
+        /* #437: with the status bar showing (HomeForge), keep pop-up titles and
+           their close X below it so they stay tappable. */
+        html.gr-android .modal-dialog { margin-top: calc(env(safe-area-inset-top, 0px) + .5rem); }
     </style>
 
     {% block extra_head %}{% endblock %}
