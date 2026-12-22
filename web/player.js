@@ -94,6 +94,11 @@ let hls = null, lastSyncAt = 0, syncTimer = null, pendingSeek = 0;
 // window, and saving it would clobber the real saved position (a big cause of
 // "lost my place"), especially if loading is slow or the user leaves early.
 let resumeApplied = false;
+// #439: the book-global spot last saved, or resumed/adopted from a saved record.
+// A player still sitting on it has nothing new to say, so closing must not save:
+// that would stamp an hours-old spot as the newest and beat listening done
+// elsewhere since. resumeStamp = when the resumed record was really written.
+let cleanPos = null, resumeStamp = 0, adopting = false;
 let scrubbing = false, chScrubbing = false, closed = false;
 let chosenRate = 1;  // user-selected playback speed, re-applied on (re)load
 
@@ -506,6 +511,7 @@ async function init() {
     if (localPos && localPos.currentTime > 0 && localPos.updatedAt > serverUpdated) {
         resume = { kind: 'seconds', value: localPos.currentTime };
     }
+    resumeStamp = Math.max(serverUpdated, (localPos && localPos.updatedAt) || 0);
     if (resume.kind === 'seconds') {
         savedPos = resume.value;
     } else if (resume.kind === 'percent') {
@@ -523,6 +529,7 @@ async function init() {
     const live = readLiveHeartbeat();
     if (live && live.pos > savedPos) {
         savedPos = live.pos;
+        resumeStamp = Date.now();
         resumeChapter = null;
         resumePercent = null;
     }
@@ -547,7 +554,7 @@ async function init() {
 // autoplay starts playback once the media is ready (used when auto-advancing).
 async function loadPart(i, seekTo, autoplay) {
     if (i < 0 || i >= PARTS.length) return;
-    if (sid && !closed) closePartSession(sid);
+    if (sid && !closed) closePartSession(sid, posMoved());
     curPart = i;
     setLoading();
     // Local-first (#54): if the library pre-downloaded this audiobook, play from
@@ -648,7 +655,16 @@ function applyPendingSeek() {
     }
     // Media is loaded (duration known) and any resume seek is applied — saving
     // progress is now safe.
-    if (isFinite(audio.duration)) resumeApplied = true;
+    if (isFinite(audio.duration)) {
+        adopting = false;
+        if (!resumeApplied) {
+            resumeApplied = true;
+            cleanPos = globalTime();
+            // Keep the resumed spot on the device for an offline open, dated as
+            // the record it came from rather than now (#439).
+            if (resumeStamp) writeLocalPos(resumeStamp);
+        }
+    }
     // Paint the trail immediately so the scrubber shows the correct filled
     // region before the first timeupdate fires.
     updateUI();
@@ -702,6 +718,22 @@ function seekGlobal(g) {
     } else {
         loadPart(i, Math.max(0, local), !audio.paused);
     }
+}
+
+// Has the player played or been seeked since the last save (#439)?
+function posMoved() {
+    return resumeApplied && !adopting && (cleanPos == null || Math.abs(globalTime() - cleanPos) > 1);
+}
+// Move a PAUSED player to a newer saved spot without that counting as listening
+// (#439): WebForge's catch-up, via __mediaControl('adopt:<ms>').
+function adoptPosition(g) {
+    if (!audio.paused || !resumeApplied) return;
+    g = Math.max(0, Math.min(g, bookTotal()));
+    cleanPos = g;
+    adopting = true;   // until the seek lands, possibly in another part
+    const part = curPart;
+    seekGlobal(g);
+    if (curPart === part) adopting = false;
 }
 
 function currentChapterIndex(t) {
@@ -1439,14 +1471,14 @@ function readLocalPos() {
     });
     return best;
 }
-function writeLocalPos() {
+function writeLocalPos(stamp) {
     if (!PROGRESS_KEY || !resumeApplied) return;
     const pos = globalTime();
     if (!(pos > 0)) return;
     const total = bookTotal();
     const rec = JSON.stringify({
         currentTime: pos, duration: total, chapter: currentChapterIndex(audio.currentTime || 0),
-        part: curPart, partTime: audio.currentTime || 0, updatedAt: Date.now()
+        part: curPart, partTime: audio.currentTime || 0, updatedAt: stamp || Date.now()
     });
     try { localPosKeys().forEach(function (k) { localStorage.setItem('gr.pos.audio.' + k, rec); }); } catch (_) {}
     // Home's offline Currently Reading cards ('gr:wip', same origin) show this %.
@@ -1461,7 +1493,7 @@ function writeLocalPos() {
                     if ((EBOOK_ID && b.calibre_id != null && String(b.calibre_id) === String(EBOOK_ID)) ||
                         (ABS_ID && b.abs_id != null && String(b.abs_id) === String(ABS_ID))) {
                         r.current_progress_percent = Math.min(100, pos / total * 100);
-                        r.gr_local_at = Date.now();
+                        r.gr_local_at = stamp || Date.now();
                         hit = true;
                     }
                 });
@@ -1471,9 +1503,10 @@ function writeLocalPos() {
     }
 }
 document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'hidden') writeLocalPos();
+    // Paused: the pause/seek already wrote it; re-dating it would be a lie (#439).
+    if (document.visibilityState === 'hidden' && !audio.paused) writeLocalPos();
 });
-audio.addEventListener('seeked', writeLocalPos);
+audio.addEventListener('seeked', () => { if (posMoved()) writeLocalPos(); });
 
 function saveProgress() {
     // Keep the active-book marker fresh during long locked-screen listening so
@@ -1486,6 +1519,7 @@ function saveProgress() {
     saveReadingState();
     writeLocalPos();   // #379: phone-kept copy (works with no server)
     const pos = globalTime();
+    cleanPos = pos;
     const total = bookTotal();
     const stamp = currentChapterStamp();   // #25 cross-format resume anchor
     // #370: via the outbox so listening done offline is queued and replayed
@@ -1538,9 +1572,10 @@ function stopSync() { if (syncTimer) { clearInterval(syncTimer); syncTimer = nul
 
 // Close a single part's ABS session (best-effort; called when switching parts
 // mid-playback or when the user leaves the player entirely).
-function closePartSession(sessId) {
+// An empty body closes the ABS session without touching its saved spot (#439).
+function closePartSession(sessId, moved) {
     if (!sessId) return;
-    const body = JSON.stringify({ currentTime: audio.currentTime || 0, duration: partTotal() });
+    const body = JSON.stringify(moved ? { currentTime: audio.currentTime || 0, duration: partTotal() } : {});
     try {
         navigator.sendBeacon(`${API_URL}/audiobooks/sessions/${sessId}/close`,
             new Blob([body], { type: 'application/json' }));
@@ -1557,8 +1592,9 @@ function doClose() {
     stopSync();
     stopAutoBm();
     stopHb();   // #207: a really-exiting player must not leave a 'playing' heartbeat
-    saveProgress();
-    closePartSession(sid);
+    const moved = posMoved();
+    if (moved) saveProgress();
+    closePartSession(sid, moved);
     NativeMedia.stop();  // tear down the foreground service + notification
 }
 window.addEventListener('pagehide', doClose);
@@ -1636,6 +1672,9 @@ window.__mediaControl = function (action) {
     else if (action.indexOf('seek:') === 0) {
         const ms = parseFloat(action.slice(5));
         if (!isNaN(ms)) seekGlobal(ms / 1000);
+    } else if (action.indexOf('adopt:') === 0) {
+        const ms = parseFloat(action.slice(6));
+        if (!isNaN(ms)) adoptPosition(ms / 1000);
     }
 };
 
