@@ -47,8 +47,10 @@
             }
             function apply() {
                 var t = get();
-                document.documentElement.setAttribute('data-bs-theme',
-                    t === 'dark' || (t === 'system' && mq.matches) ? 'dark' : 'light');
+                var dark = t === 'dark' || (t === 'system' && mq.matches);
+                document.documentElement.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
+                // #443: the app matches its status bar icons (clock, battery) to the page.
+                try { if (window.Android && Android.setDarkPage) Android.setDarkPage(dark); } catch (e) {}
             }
             function set(t) {
                 try { localStorage.setItem('gr.theme', t); } catch (e) {}
@@ -100,10 +102,24 @@
            --gr-inset-bottom is the gesture-bar height: HomeForge sets it exactly;
            otherwise env() where the WebView reports it, with an 18px floor. */
         #gr-bottom-nav { display: none; }
+        /* #443: --gr-top is the status bar height. The GreatReads app sets
+           --gr-inset-top exactly; HomeForge reports it through env(). */
+        html.gr-android { --gr-top: var(--gr-inset-top, env(safe-area-inset-top, 0px)); }
+        /* Page-coloured cover behind the status bar: solid under the clock and icons,
+           then an eased fade that ends where the page starts, so nothing at rest is
+           tinted. Collapses to nothing where there is no status bar to cover. */
+        html.gr-android body::before {
+            content: ""; position: fixed; top: 0; left: 0; right: 0; z-index: 1028;
+            height: calc(var(--gr-top) * 1.3); pointer-events: none;
+            background: var(--gr-page);
+            -webkit-mask-image: linear-gradient(to bottom, #000 54%, rgba(0,0,0,.86) 63%, rgba(0,0,0,.5) 77%, rgba(0,0,0,.16) 90%, transparent);
+            mask-image: linear-gradient(to bottom, #000 54%, rgba(0,0,0,.86) 63%, rgba(0,0,0,.5) 77%, rgba(0,0,0,.16) 90%, transparent);
+        }
+        html.gr-android #toast-container { margin-top: var(--gr-top); }
         html.gr-android .bookish-header,
         html.gr-android .gr-nav-backdrop { display: none !important; }
         html.gr-android body {
-            padding-top: max(env(safe-area-inset-top, 0px), 8px);
+            padding-top: max(var(--gr-top), 8px);
             padding-bottom: calc(62px + var(--gr-inset-bottom, max(env(safe-area-inset-bottom, 0px), 18px))) !important;
         }
         html.gr-android #gr-bottom-nav {
@@ -127,13 +143,18 @@
         #gr-bottom-nav .gr-bn-dot.show { display: block; }
         /* #437: with the status bar showing (HomeForge), keep pop-up titles and
            their close X below it so they stay tappable. */
-        html.gr-android .modal-dialog { margin-top: calc(env(safe-area-inset-top, 0px) + .5rem); }
+        html.gr-android .modal-dialog { margin-top: calc(var(--gr-top) + .5rem); }
     </style>
 
     {% block extra_head %}{% endblock %}
     <script>
         // #435: tag Android before first paint so the top bar never flashes.
         if (/Android/i.test(navigator.userAgent)) document.documentElement.classList.add('gr-android');
+        // #443: exact status bar height from the app (it also pushes changes, e.g. on fold).
+        try {
+            var grTop = window.Android && Android.statusBarInset ? Android.statusBarInset() : 0;
+            if (grTop > 0) document.documentElement.style.setProperty('--gr-inset-top', grTop + 'px');
+        } catch (e) {}
     </script>
 </head>
 <body>

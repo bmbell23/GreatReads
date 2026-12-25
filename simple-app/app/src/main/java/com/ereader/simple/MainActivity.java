@@ -70,17 +70,39 @@ public class MainActivity extends Activity {
     // every other page keeps it visible. Set on each main-frame navigation.
     private static volatile boolean sReaderOpen = false;
 
+    // #443: the status bar shows everywhere except inside a book (reader or player),
+    // same as HomeForge.
+    private static volatile boolean sBookOpen = false;
+    // Dark page -> light status bar icons. The page reports it (setDarkPage).
+    private static volatile boolean sDarkPage = true;
+    // Status bar height in CSS px, for the page's own top padding and fade.
+    private static volatile float sStatusInsetCss = 0f;
+
     static boolean isReaderUrl(String url) {
         return url != null && url.contains("reader.html");
     }
 
+    static boolean isBookUrl(String url) {
+        return isReaderUrl(url) || (url != null && url.contains("player.html"));
+    }
+
     // Called from the WebView client on every main-frame navigation.
     static void onMainUrlChanged(String url) {
-        boolean reader = isReaderUrl(url);
-        if (reader == sReaderOpen) return;
+        boolean reader = isReaderUrl(url), book = isBookUrl(url);
+        // Only GreatReads pages report their theme; the old shelf at :8090/ is always dark.
+        boolean shelf = !book && url != null && !url.contains("/greatreads");
+        if (shelf && !sDarkPage) {
+            sDarkPage = true;
+            MainActivity s = cur();
+            if (s != null) s.runOnUiThread(s::applyImmersive);
+        }
+        if (reader == sReaderOpen && book == sBookOpen) return;
         sReaderOpen = reader;
+        sBookOpen = book;
+        // Only the reader asks for the bars (its search box); that ends with the page.
+        systemBarsRequested = false;
         MainActivity a = cur();
-        if (a != null && !systemBarsRequested) a.runOnUiThread(a::applyImmersive);
+        if (a != null) a.runOnUiThread(a::applyImmersive);
     }
 
     // Weak self-reference so PlaybackService (same process) can route media
@@ -193,11 +215,10 @@ public class MainActivity extends Activity {
                 new String[]{ android.Manifest.permission.POST_NOTIFICATIONS }, 1);
         }
 
-        // System bars: hide the STATUS bar (clock / battery / wifi) entirely,
-        // but keep the NAVIGATION bar (gesture pill) visible so Android's
-        // swipe-up-home / edge-swipe-back gestures work without first summoning
-        // it. applyImmersive() (also re-run on focus / config changes) is the
-        // single place that drives this.
+        // System bars: the STATUS bar (clock / battery / wifi) shows on every page
+        // except inside a book (#443), and the NAVIGATION bar (gesture pill) on
+        // every page except the reader. applyImmersive() (also re-run on focus /
+        // config changes) is the single place that drives this.
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
 
         // Edge-to-edge. On API 30+ we use setDecorFitsSystemWindows(false)
@@ -241,6 +262,7 @@ public class MainActivity extends Activity {
         // then stays. Watch the insets and tuck the gesture pill away again.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
+                noteStatusInset(insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top);
                 if (sReaderOpen && !systemBarsRequested
                         && insets.isVisible(WindowInsets.Type.navigationBars())) {
                     v.removeCallbacks(rehideNavBar);
@@ -248,6 +270,10 @@ public class MainActivity extends Activity {
                 }
                 return v.onApplyWindowInsets(insets);
             });
+        } else {
+            // No insets API for a hidden-or-shown bar before 30: use the platform's height.
+            int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+            if (id != 0) noteStatusInset(getResources().getDimensionPixelSize(id));
         }
 
         // #210/#240: re-apply page-driven window state that lived on the previous
@@ -1371,10 +1397,28 @@ public class MainActivity extends Activity {
         if (sReaderOpen && !systemBarsRequested && hasWindowFocus()) applyImmersive();
     };
 
+    // #443: remember the status bar height and hand it to the open page. It can
+    // change while a page is up (fold / unfold), so push it as well as serving it.
+    private void noteStatusInset(int px) {
+        float css = px / getResources().getDisplayMetrics().density;
+        if (css == sStatusInsetCss) return;
+        sStatusInsetCss = css;
+        if (webView != null) webView.evaluateJavascript(
+            "document.documentElement.style.setProperty('--gr-inset-top','" + css + "px')", null);
+    }
+
+    // #443: dark icons on a light page, light icons on a dark one.
+    private void applyStatusIcons() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return;
+        WindowInsetsController c = getWindow().getInsetsController();
+        int f = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+        if (c != null) c.setSystemBarsAppearance(sDarkPage ? 0 : f, f);
+    }
+
     private void applyImmersive() {
-        // Hide the STATUS bar; keep the navigation bar (gesture pill) visible
-        // so Android system gestures (swipe-up home, edge-swipe back) work
-        // without summoning the pill. Exception (#426): while a book is open
+        // Status bar: shown, except inside a book (#443). Navigation bar
+        // (gesture pill): visible, so Android system gestures (swipe-up home,
+        // edge-swipe back) work without summoning it. Exception (#426): while a book is open
         // in reader.html the nav bar (the white gesture handle) is hidden too.
         // On API 31+ that uses BEHAVIOR_DEFAULT, under which gesture-nav
         // gestures (swipe-up home, edge back) still fire directly with the
@@ -1395,7 +1439,12 @@ public class MainActivity extends Activity {
                     c.setSystemBarsBehavior(
                         WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 }
-                c.hide(WindowInsets.Type.statusBars());
+                if (sBookOpen) {
+                    c.hide(WindowInsets.Type.statusBars());
+                } else {
+                    c.show(WindowInsets.Type.statusBars());
+                }
+                applyStatusIcons();
                 if (sReaderOpen) {
                     c.hide(WindowInsets.Type.navigationBars());
                 } else {
@@ -1404,12 +1453,18 @@ public class MainActivity extends Activity {
             }
         } else {
             // Legacy (< API 30): FLAG_FULLSCREEN + SYSTEM_UI_FLAG_FULLSCREEN
-            // hide the status bar; navigation stays visible except in the
-            // reader (#426), where immersive-sticky hides it until a swipe.
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            // hide the status bar inside a book (#443); navigation stays visible
+            // except in the reader (#426), where immersive-sticky hides it until
+            // a swipe.
             int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_FULLSCREEN;
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+            if (sBookOpen) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                flags |= View.SYSTEM_UI_FLAG_FULLSCREEN;
+            } else {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                if (!sDarkPage) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
             if (sReaderOpen) {
                 flags |= View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -1423,7 +1478,7 @@ public class MainActivity extends Activity {
         // Called while the web UI needs the soft keyboard (in-book search). We
         // let the decor fit system windows again so the IME resizes the content
         // (the search box stays above the keyboard), but we KEEP the status bar
-        // hidden — the user never wants the clock/battery back — and keep the
+        // hidden (this only runs inside a book) and keep the
         // nav pill visible. hideSystemBars()/applyImmersive() restores
         // edge-to-edge afterwards.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
@@ -1496,6 +1551,18 @@ public class MainActivity extends Activity {
         public void hideSystemBars() {
             systemBarsRequested = false;
             main.post(() -> { MainActivity a = cur(); if (a != null) a.applyImmersive(); });
+        }
+        // #443: status bar height in CSS px, read by base.html before first paint.
+        @JavascriptInterface
+        public float statusBarInset() { return sStatusInsetCss; }
+        // #443: the page's theme, so the clock and icons stay readable on it.
+        @JavascriptInterface
+        public void setDarkPage(final boolean dark) {
+            sDarkPage = dark;
+            main.post(() -> {
+                MainActivity a = cur();
+                if (a != null && !systemBarsRequested) a.applyImmersive();
+            });
         }
         // Keep the screen on while reading. Honours the "Keep screen awake"
         // toggle in Settings. Sets/clears FLAG_KEEP_SCREEN_ON on the

@@ -540,7 +540,7 @@
 .lib-card.long-pressing { transform: scale(0.95); transition: transform .12s ease; }
 
 /* Floating bulk action panel (#228): fixed top-right in select mode. */
-#grBulkBar { position: fixed; top: calc(64px + env(safe-area-inset-top, 0px)); right: 12px;
+#grBulkBar { position: fixed; top: calc(64px + var(--gr-top, env(safe-area-inset-top, 0px))); right: 12px;
     z-index: 1045; width: 210px; max-width: calc(100vw - 24px); }
 #grBulkBar .gr-bulkbar-inner { width: 100%; background: var(--bs-body-bg, var(--gr-surface)); border: 1px solid rgba(13,110,253,.35);
     border-radius: 12px; padding: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.18); }
