@@ -156,6 +156,41 @@
         });
         </script>
 
+        <!-- Appearance (#434): saves on tap; stored as app_theme, applied by GRTheme (base.html) -->
+        <div class="card mb-4">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-moon me-2"></i>Appearance</h5>
+            </div>
+            <div class="card-body">
+                <div class="btn-group w-100" role="group" aria-label="Theme">
+                    <input type="radio" class="btn-check" name="appTheme" id="themeLight" value="light" autocomplete="off">
+                    <label class="btn btn-outline-primary" for="themeLight"><i class="fas fa-sun me-2"></i>Light</label>
+                    <input type="radio" class="btn-check" name="appTheme" id="themeDark" value="dark" autocomplete="off">
+                    <label class="btn btn-outline-primary" for="themeDark"><i class="fas fa-moon me-2"></i>Dark</label>
+                    <input type="radio" class="btn-check" name="appTheme" id="themeSystem" value="system" autocomplete="off">
+                    <label class="btn btn-outline-primary" for="themeSystem"><i class="fas fa-circle-half-stroke me-2"></i>System</label>
+                </div>
+                <div class="form-text mt-2">Applies on all your devices. The reader follows it unless you pick a theme in its own Reading Options.</div>
+            </div>
+        </div>
+        <script>
+        (function () {
+            const radios = document.querySelectorAll('input[name="appTheme"]');
+            const show = () => radios.forEach(r => { r.checked = r.value === GRTheme.get(); });
+            show();
+            // base.html may pull a newer choice from the server after load.
+            new MutationObserver(show).observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
+            radios.forEach(r => r.addEventListener('change', async () => {
+                GRTheme.set(r.value);
+                try {
+                    await GreatReads.apiCall('/settings/app_theme', { method: 'PUT', data: { setting_value: r.value } });
+                } catch (e) {
+                    GreatReads.showToast('Theme changed on this device, but not saved for the others', 'error');
+                }
+            }));
+        })();
+        </script>
+
         <!-- App Icon Card (#242) -->
         <div class="card mb-4">
             <div class="card-header">
@@ -175,8 +210,8 @@
             function render() {
                 grid.innerHTML = VARIANTS.map(([rn, label]) => `
                     <button type="button" class="ai-tile" data-rn="${rn}"
-                        style="border:2px solid ${rn===active?'#6f2da3':'#dee2e6'};border-radius:14px;background:#fff;width:92px;padding:8px 6px;cursor:pointer;text-align:center;">
-                        <span style="display:block;width:64px;height:64px;border-radius:14px;margin:0 auto;background:#f2f2f2;overflow:hidden;">
+                        style="border:2px solid ${rn===active?'#6f2da3':'var(--gr-line)'};border-radius:14px;background:var(--gr-surface);width:92px;padding:8px 6px;cursor:pointer;text-align:center;">
+                        <span style="display:block;width:64px;height:64px;border-radius:14px;margin:0 auto;background:var(--gr-fill);overflow:hidden;">
                             <img src="${iconUrl(rn)}" alt="" style="width:64px;height:64px;display:block;opacity:0;transition:opacity .15s;" onload="this.style.opacity=1">
                         </span>
                         <div class="small mt-1" style="${rn===active?'font-weight:700;':''}">${label}</div>

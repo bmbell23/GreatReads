@@ -9,7 +9,7 @@
     .home-col { max-width: 720px; margin-left: auto; margin-right: auto; }
     /* Daily per-format goal bars (#76). golden-shimmer is defined globally in
        static/css/style.css (reused from the gold completion glow). */
-    .dg-track { position: relative; flex: 1; height: 15px; background: #e9ecef; border-radius: 8px; }
+    .dg-track { position: relative; flex: 1; height: 15px; background: var(--gr-fill-2); border-radius: 8px; }
     .dg-fill  { position: absolute; left: 0; top: 0; height: 100%; border-radius: 8px; transition: width .4s ease; }
     /* Completed bars keep their format color; a warm amber glow behind (own
        keyframe, less yellow than the shared golden-shimmer; #81). */
@@ -23,19 +23,19 @@
     }
     .dg-pct {
         position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-        font-size: 0.7rem; font-weight: 700; color: #1a1d20; pointer-events: none;
+        font-size: 0.7rem; font-weight: 700; color: var(--gr-ink); pointer-events: none;
         /* White outline keeps the % legible once the fill passes under it, on any
            format color (purple/physical was the worst case). */
-        text-shadow: -1px -1px 0 rgba(255, 255, 255, 0.95),  1px -1px 0 rgba(255, 255, 255, 0.95),
-                     -1px  1px 0 rgba(255, 255, 255, 0.95),  1px  1px 0 rgba(255, 255, 255, 0.95),
-                      0    0   3px rgba(255, 255, 255, 0.9);
+        text-shadow: -1px -1px 0 var(--gr-halo),  1px -1px 0 var(--gr-halo),
+                     -1px  1px 0 var(--gr-halo),  1px  1px 0 var(--gr-halo),
+                      0    0   3px var(--gr-halo);
     }
     /* Today's words (left) and the daily goal (right), inside the bar (#81). */
     .dg-words {
         position: absolute; top: 0; height: 100%; display: flex; align-items: center;
-        font-size: 0.62rem; font-weight: 700; color: #1a1d20; pointer-events: none; padding: 0 6px;
-        text-shadow: -1px -1px 0 rgba(255, 255, 255, 0.95),  1px -1px 0 rgba(255, 255, 255, 0.95),
-                     -1px  1px 0 rgba(255, 255, 255, 0.95),  1px  1px 0 rgba(255, 255, 255, 0.95);
+        font-size: 0.62rem; font-weight: 700; color: var(--gr-ink); pointer-events: none; padding: 0 6px;
+        text-shadow: -1px -1px 0 var(--gr-halo),  1px -1px 0 var(--gr-halo),
+                     -1px  1px 0 var(--gr-halo),  1px  1px 0 var(--gr-halo);
     }
     .dg-words-left  { left: 0; }
     .dg-words-right { right: 0; }
@@ -84,9 +84,9 @@
                     </div>
                     <div class="col">
                         <div class="py-1">
-                            <i class="fas fa-book mb-1" style="color:#6B4BA3;"></i>
+                            <i class="fas fa-book mb-1" style="color:var(--gr-purple-text);"></i>
                             <div class="small text-muted" style="font-size: 0.72rem; line-height: 1.15;">Physical<br>TBR</div>
-                            <div class="h5 fw-bold mb-0" style="color:#6B4BA3;" id="physical-tbr">-</div>
+                            <div class="h5 fw-bold mb-0" style="color:var(--gr-purple-text);" id="physical-tbr">-</div>
                         </div>
                     </div>
                     <div class="col">
@@ -98,9 +98,9 @@
                     </div>
                     <div class="col">
                         <div class="py-1">
-                            <i class="fas fa-tablet-alt mb-1" style="color:#0066CC;"></i>
+                            <i class="fas fa-tablet-alt mb-1" style="color:var(--gr-blue-text);"></i>
                             <div class="small text-muted" style="font-size: 0.72rem; line-height: 1.15;">Ebook<br>TBR</div>
-                            <div class="h5 fw-bold mb-0" style="color:#0066CC;" id="ebook-tbr">-</div>
+                            <div class="h5 fw-bold mb-0" style="color:var(--gr-blue-text);" id="ebook-tbr">-</div>
                         </div>
                     </div>
                     <div class="col">
@@ -250,7 +250,7 @@ async function loadDailyGoals() {
             return `
                 <div class="d-flex align-items-center gap-2 my-1"
                      title="${fmt}: ${words.toLocaleString()} / ${goal.toLocaleString()} words today">
-                    <i class="fas fa-${s.icon}" style="color:${s.color}; width:1.25rem; text-align:center;"></i>
+                    <i class="fas fa-${s.icon}" style="color:${s.ink}; width:1.25rem; text-align:center;"></i>
                     <div class="dg-track">
                         <div class="dg-fill${done ? ' dg-fill-complete' : ''}"
                              style="width:${Math.min(pct, 100)}%; background:${s.color};"></div>
@@ -268,7 +268,7 @@ async function loadDailyGoals() {
         // directly ABOVE each format's words/%/goal (not jammed left). (#246)
         const totalRow = `
             <div class="d-flex align-items-center gap-2 mb-1 pb-1"
-                 style="border-bottom:1px solid rgba(0,0,0,0.08);"
+                 style="border-bottom:1px solid var(--gr-line-2);"
                  title="Total today: ${tW.toLocaleString()} / ${tG.toLocaleString()} words">
                 <i class="fas fa-layer-group text-muted" style="width:1.25rem; text-align:center;"></i>
                 <div style="position:relative; flex:1; height:16px;">
@@ -288,10 +288,10 @@ async function loadDailyGoals() {
 
 // Media icon + color (themes the card by the reading's designated media for now).
 function getMediaStyle(media) {
-    if (media === 'Ebook')    return { icon: 'tablet-alt', color: '#0066CC' };
-    if (media === 'Audio')    return { icon: 'headphones', color: '#FF6600' };
-    if (media === 'Physical') return { icon: 'book',       color: '#6B4BA3' };
-    return { icon: 'question', color: '#6c757d' };
+    if (media === 'Ebook')    return { icon: 'tablet-alt', color: '#0066CC', ink: 'var(--gr-blue-text)' };
+    if (media === 'Audio')    return { icon: 'headphones', color: '#FF6600', ink: '#FF6600' };
+    if (media === 'Physical') return { icon: 'book',       color: '#6B4BA3', ink: 'var(--gr-purple-text)' };
+    return { icon: 'question', color: '#6c757d', ink: 'var(--gr-muted)' };
 }
 
 // "2026-06-12" -> "6/12" (parse the parts to avoid timezone shifts).
@@ -317,7 +317,7 @@ function ownedFormatIcons(mediaOwned) {
     return '<span class="d-inline-flex gap-2 align-items-center">' +
         order.filter(f => mediaOwned.includes(f)).map(f => {
             const s = getMediaStyle(f);
-            return `<i class="fas fa-${s.icon}" style="color:${s.color};" title="${f}"></i>`;
+            return `<i class="fas fa-${s.icon}" style="color:${s.ink};" title="${f}"></i>`;
         }).join('') + '</span>';
 }
 
@@ -338,7 +338,7 @@ function formatBreakdownHtml(formats, primary) {
         entries.map((e, i) => {
             const s = getMediaStyle(e.f);
             const pct = Math.round(e.words / total * 100);
-            return `<span style="color:${s.color}; font-weight:${i === 0 ? 700 : 500};" title="${e.f}">`
+            return `<span style="color:${s.ink}; font-weight:${i === 0 ? 700 : 500};" title="${e.f}">`
                 + `${pct}% &middot; ${fmtMinutes(e.minutes)}</span>`;
         }).join('') + '</div>';
 }
@@ -450,11 +450,11 @@ async function loadCurrentlyReading() {
             el.className = 'd-flex gap-3 ip-card';
             el.innerHTML = `
                 <div class="flex-shrink-0">
-                    <div class="ip-cover" style="position: relative; height: 200px; width: 133px; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.15); background: #f8f9fa; display: flex; align-items: center; justify-content: center; border-left: 4px solid ${mediaStyle.color};">
+                    <div class="ip-cover" style="position: relative; height: 200px; width: 133px; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.15); background: var(--gr-soft); display: flex; align-items: center; justify-content: center; border-left: 4px solid ${mediaStyle.color};">
                         ${book.cover ?
                             `<img src="${coverUrl}" class="img-fluid" alt="${book.title}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-                             <div style="display: none; width: 100%; height: 100%; align-items: center; justify-content: center; color: #adb5bd;"><i class="fas fa-book fa-3x"></i></div>` :
-                            `<i class="fas fa-book fa-3x" style="color: #adb5bd;"></i>`
+                             <div style="display: none; width: 100%; height: 100%; align-items: center; justify-content: center; color: var(--gr-faint);"><i class="fas fa-book fa-3x"></i></div>` :
+                            `<i class="fas fa-book fa-3x" style="color: var(--gr-faint);"></i>`
                         }
                     </div>
                 </div>
@@ -466,9 +466,9 @@ async function loadCurrentlyReading() {
                         ${ownedFormatIcons(book.media_owned)}
                     </div>
                     ${formatBreakdownHtml(formats, primary)}
-                    <div style="position: relative; height: 26px; background-color: #e9ecef; border-radius: 6px; overflow: visible; max-width: 420px;">
+                    <div style="position: relative; height: 26px; background-color: var(--gr-fill-2); border-radius: 6px; overflow: visible; max-width: 420px;">
                         <div style="position: absolute; left: 0; top: 0; height: 100%; background-color: ${mediaStyle.color}; border-radius: 6px; width: ${progress.toFixed(1)}%;"></div>
-                        <div style="position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 0.72rem; font-weight: 600; color: #495057; background-color: white; border: 1px solid #dee2e6; border-radius: 12px; padding: 2px 10px; z-index: 1; white-space: nowrap;">
+                        <div style="position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 0.72rem; font-weight: 600; color: var(--gr-ink-3); background-color: var(--gr-surface); border: 1px solid var(--gr-line); border-radius: 12px; padding: 2px 10px; z-index: 1; white-space: nowrap;">
                             ${progress.toFixed(1)}%${targetPage > 0 ? ' · p. ' + targetPage : ''}
                         </div>
                     </div>

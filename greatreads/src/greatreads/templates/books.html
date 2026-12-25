@@ -11,10 +11,10 @@
     .status-unowned  { border-color: #0d6efd; }
     .status-upcoming { border-color: #e0a800; }
     .status-new      { border-color: #6f42c1; }
-    .books-cover { position: relative; aspect-ratio: 2/3; background: #e9ecef;
+    .books-cover { position: relative; aspect-ratio: 2/3; background: var(--gr-fill-2);
         display: flex; align-items: center; justify-content: center; overflow: hidden; }
     .books-cover img { width: 100%; height: 100%; object-fit: cover; }
-    .books-cover .book-cover-fallback { font-size: 1.8rem; color: #adb5bd; }
+    .books-cover .book-cover-fallback { font-size: 1.8rem; color: var(--gr-faint); }
     /* Boilerplate cover for books with no image (#88; art refresh #105). The book
        is still treated as "no cover" — this parchment is purely placeholder art,
        not a real cover. Title + series top, author bottom, in a bookish serif (#116). */
@@ -39,7 +39,7 @@
     #manageAuthors { max-height: 320px; overflow-y: auto; }
     .manage-author-row { display: flex; align-items: center; justify-content: space-between;
         gap: 8px; padding: 2px 0; font-size: 0.85rem; }
-    .bd-cover { aspect-ratio: 2/3; background: #e9ecef; border-radius: 6px; overflow: hidden;
+    .bd-cover { aspect-ratio: 2/3; background: var(--gr-fill-2); border-radius: 6px; overflow: hidden;
         display: flex; align-items: center; justify-content: center; }
     .bd-cover img { width: 100%; height: 100%; object-fit: cover; }
     /* Smooth book-to-book swipe in the details modal (#100): fade the new cover
@@ -48,13 +48,13 @@
     @keyframes bdFade { from { opacity: 0; } to { opacity: 1; } }
     /* Custom autocomplete (#107) — replaces native <datalist> (broken in Android
        WebView). Fixed-positioned on <body> so a scrollable modal can't clip it. */
-    .ac-menu { position: fixed; z-index: 2000; background: #fff; border: 1px solid #ced4da;
+    .ac-menu { position: fixed; z-index: 2000; background: var(--gr-surface); border: 1px solid var(--gr-line-3);
         border-radius: .35rem; max-height: 200px; overflow-y: auto; box-shadow: 0 6px 16px rgba(0,0,0,.15); }
     .ac-item { padding: .4rem .65rem; font-size: .85rem; cursor: pointer;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .ac-item:hover, .ac-item.ac-active { background: #e9f2ff; }
+    .ac-item:hover, .ac-item.ac-active { background: var(--gr-tint-blue); }
     /* Bulk-select (#93) */
-    .sel-check { width: 22px; height: 22px; border-radius: 50%; background: #fff;
+    .sel-check { width: 22px; height: 22px; border-radius: 50%; background: var(--gr-surface);
         border: 2px solid #0d6efd; display: flex; align-items: center; justify-content: center;
         color: transparent; font-size: .7rem; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
     .sel-check.on { background: #0d6efd; color: #fff; }
@@ -132,9 +132,9 @@
 <div class="d-flex justify-content-center align-items-center flex-wrap gap-4 mb-3">
     <!-- Owned dropped (lives on Library); Unowned → Wishlist. Store = Wishlist + Upcoming + New + Libby (#152). -->
     <div class="stat-chips d-flex">
-        <div class="stat-chip active" id="stUnowned"  style="color:#0d6efd;" onclick="setStatus('unowned')"><i class="fas fa-bookmark"></i><span>Wishlist</span></div>
+        <div class="stat-chip active" id="stUnowned"  style="color:var(--gr-link);" onclick="setStatus('unowned')"><i class="fas fa-bookmark"></i><span>Wishlist</span></div>
         <div class="stat-chip"        id="stUpcoming" style="color:#e0a800;" onclick="setStatus('upcoming')"><i class="fas fa-calendar-day"></i><span>Upcoming</span></div>
-        <div class="stat-chip"        id="stNew"      style="color:#6f42c1;" onclick="setStatus('new')"><i class="fas fa-star"></i><span>New</span></div>
+        <div class="stat-chip"        id="stNew"      style="color:var(--gr-purple-text);" onclick="setStatus('new')"><i class="fas fa-star"></i><span>New</span></div>
         <div class="stat-chip"        id="stLibby"    style="color:#d63384;" title="Search library ebooks on Libby/OverDrive and borrow into GreatReads" onclick="setStatus('libby')"><i class="fas fa-building-columns"></i><span>Libby</span></div>
         <div class="stat-chip"        id="stHolds"    style="color:#fd7e14;" title="Your Libby holds and their estimated wait" onclick="setStatus('holds')"><i class="fas fa-clock"></i><span>Holds</span></div>
         <div class="stat-chip"        id="stLoans"    style="color:#20c997;" title="Your current Libby loans — return them here" onclick="setStatus('loans')"><i class="fas fa-book-open-reader"></i><span>Loans</span></div>
@@ -157,9 +157,9 @@
         </div>
         <h6 class="mb-1"><i class="fas fa-circle-info me-1 text-primary"></i>About</h6>
         <p class="text-muted small mb-3">
-            Discover and acquire in one place: your <span style="color:#0d6efd;">Wishlist</span>
+            Discover and acquire in one place: your <span style="color:var(--gr-link);">Wishlist</span>
             (books you want but don't own yet), plus <span style="color:#e0a800;">Upcoming</span> /
-            <span style="color:#6f42c1;">New</span> releases from authors you follow
+            <span style="color:var(--gr-purple-text);">New</span> releases from authors you follow
             (Google Books + OpenLibrary), and Libby library search. Owned books live on the Library page.
             Word counts are estimates — Calibre provides real counts once a book is owned.
         </p>
@@ -903,7 +903,7 @@ function setLibbyMedia(m) {
 function libbyFormatChips(c) {
     if (!c.formats) return '';
     const chips = [];
-    if (c.formats.ebook) chips.push('<i class="fas fa-book" title="Ebook available" style="color:#0d6efd;"></i>');
+    if (c.formats.ebook) chips.push('<i class="fas fa-book" title="Ebook available" style="color:var(--gr-link);"></i>');
     if (c.formats.audiobook) chips.push('<i class="fas fa-headphones" title="Audiobook available" style="color:#FF6600;"></i>');
     if (!chips.length) return '';
     return `<div class="position-absolute top-0 start-0 d-flex gap-1 px-1"
@@ -1029,7 +1029,7 @@ function libbyLoanHoldCard(it, kind) {
     const isAudio = (it.loanType || it.holdType) === 'audiobook';
     const fmtIcon = isAudio
         ? '<i class="fas fa-headphones me-1" style="color:#FF6600;"></i>'
-        : '<i class="fas fa-book me-1" style="color:#0d6efd;"></i>';
+        : '<i class="fas fa-book me-1" style="color:var(--gr-link);"></i>';
     let meta, action;
     if (kind === 'holds') {
         const wait = it.isAvailable ? '<span class="text-success fw-semibold">Ready to borrow</span>'
@@ -1062,7 +1062,7 @@ function libbyLoanHoldCard(it, kind) {
     }
     return `<div class="col-6 col-md-4 col-lg-3 mb-3"><div class="card h-100 p-2">
         <div class="d-flex gap-2">
-            <div style="width:54px;height:81px;flex:0 0 54px;align-self:flex-start;background:#e9ecef;border-radius:4px;overflow:hidden;">${cover}</div>
+            <div style="width:54px;height:81px;flex:0 0 54px;align-self:flex-start;background:var(--gr-fill-2);border-radius:4px;overflow:hidden;">${cover}</div>
             <div style="min-width:0;flex:1;"><div class="fw-semibold small text-truncate">${fmtIcon}${esc(dispTitle(it.title))}</div>
                 <div class="small text-muted text-truncate">${esc(it.author || '')}</div>${meta}</div>
         </div>${action}</div></div>`;
@@ -1521,11 +1521,11 @@ async function injectAuthorReads(author) {
         const base = window.APP_BASE_PATH || '';
         const rows = d.books.map(b => {
             const cover = b.has_cover
-                ? `<img src="${base}/api/covers/grid/${b.id}?v=${b.cover_version || 0}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"><i class="fas fa-book" style="display:none;color:#adb5bd;"></i>`
-                : `<i class="fas fa-book" style="color:#adb5bd;"></i>`;
+                ? `<img src="${base}/api/covers/grid/${b.id}?v=${b.cover_version || 0}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"><i class="fas fa-book" style="display:none;color:var(--gr-faint);"></i>`
+                : `<i class="fas fa-book" style="color:var(--gr-faint);"></i>`;
             const sub = b.series ? `<div class="text-muted text-truncate" style="font-size:.7rem;">${b.series}${b.series_number != null ? ' #' + b.series_number : ''}</div>` : '';
             return `<div class="col-6 col-md-4"><div class="d-flex align-items-center gap-2 mb-1">
-                <div style="width:30px;height:45px;flex:0 0 30px;background:#e9ecef;border-radius:3px;overflow:hidden;display:flex;align-items:center;justify-content:center;">${cover}</div>
+                <div style="width:30px;height:45px;flex:0 0 30px;background:var(--gr-fill-2);border-radius:3px;overflow:hidden;display:flex;align-items:center;justify-content:center;">${cover}</div>
                 <div class="small" style="min-width:0;"><div class="text-truncate">${b.title}</div>${sub}</div></div></div>`;
         }).join('');
         el.innerHTML = `<div class="text-muted small mb-2">You've read ${d.books.length} by ${author}:</div><div class="row g-1">${rows}</div>`;
@@ -2138,7 +2138,7 @@ function renderImportList(items) {
     box.innerHTML = items.map(i => {
         const cover = i.cover
             ? `<img src="${base}/static/covers/${i.book_id}.jpg?v=${Date.now()}" style="width:40px;height:60px;object-fit:cover;border-radius:3px;">`
-            : `<div style="width:40px;height:60px;background:#e9ecef;border-radius:3px;"></div>`;
+            : `<div style="width:40px;height:60px;background:var(--gr-fill-2);border-radius:3px;"></div>`;
         const src = i.source === 'calibre' ? 'Calibre' : (i.source === 'audiobookshelf' ? 'Audiobookshelf' : i.source);
         const actBadge = i.action === 'created' ? '<span class="badge bg-success">Created</span>' : '<span class="badge bg-info text-dark">Linked</span>';
         const sc = i.series ? ` · ${_niEsc(i.series)}${i.series_number != null ? ' #' + i.series_number : ''}` : '';

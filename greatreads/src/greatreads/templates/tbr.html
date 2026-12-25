@@ -49,11 +49,11 @@
          data-filter-type="read-status" data-filter-value="not_started" onclick="toggleFilter(this)">
         <i class="fas fa-circle"></i><strong id="notStartedBooks">-</strong>
     </div>
-    <div class="stat-filter stat-chip" style="color:#0066CC;" title="Ebook"
+    <div class="stat-filter stat-chip" style="color:var(--gr-blue-text);" title="Ebook"
          data-filter-type="media-type" data-filter-value="ebook" onclick="toggleFilter(this)">
         <i class="fas fa-tablet-alt"></i><strong id="ebookCount">-</strong>
     </div>
-    <div class="stat-filter stat-chip" style="color:#6B4BA3;" title="Physical"
+    <div class="stat-filter stat-chip" style="color:var(--gr-purple-text);" title="Physical"
          data-filter-type="media-type" data-filter-value="physical" onclick="toggleFilter(this)">
         <i class="fas fa-book"></i><strong id="physicalCount">-</strong>
     </div>
@@ -217,7 +217,7 @@
                 <ul class="nav nav-tabs mb-3" id="reorderTabs" role="tablist">
                     <li class="nav-item" role="presentation">
                         <button class="nav-link active" id="ebook-tab" data-bs-toggle="tab" data-bs-target="#ebook-reorder" type="button" role="tab">
-                            <i class="fas fa-tablet-alt me-1" style="color: #0066CC;"></i>Ebook
+                            <i class="fas fa-tablet-alt me-1" style="color: var(--gr-blue-text);"></i>Ebook
                         </button>
                     </li>
                     <li class="nav-item" role="presentation">
@@ -227,7 +227,7 @@
                     </li>
                     <li class="nav-item" role="presentation">
                         <button class="nav-link" id="physical-tab" data-bs-toggle="tab" data-bs-target="#physical-reorder" type="button" role="tab">
-                            <i class="fas fa-book me-1" style="color: #6B4BA3;"></i>Physical
+                            <i class="fas fa-book me-1" style="color: var(--gr-purple-text);"></i>Physical
                         </button>
                     </li>
                 </ul>
@@ -260,11 +260,11 @@
                     <ul class="dropdown-menu">
                         <li><h6 class="dropdown-header">Convert selected to&hellip;</h6></li>
                         <li><a class="dropdown-item" href="#" onclick="bulkConvertFormat('Ebook'); return false;">
-                            <i class="fas fa-tablet-alt me-2" style="color: #0066CC;"></i>Ebook</a></li>
+                            <i class="fas fa-tablet-alt me-2" style="color: var(--gr-blue-text);"></i>Ebook</a></li>
                         <li><a class="dropdown-item" href="#" onclick="bulkConvertFormat('Audio'); return false;">
                             <i class="fas fa-headphones me-2" style="color: #FF6600;"></i>Audio</a></li>
                         <li><a class="dropdown-item" href="#" onclick="bulkConvertFormat('Physical'); return false;">
-                            <i class="fas fa-book me-2" style="color: #6B4BA3;"></i>Physical</a></li>
+                            <i class="fas fa-book me-2" style="color: var(--gr-purple-text);"></i>Physical</a></li>
                     </ul>
                 </div>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
@@ -408,7 +408,7 @@
     overflow-y: auto;
     overflow-x: hidden;
     z-index: 1050;
-    background: white;
+    background: var(--gr-surface);
     border: 2px solid #667eea;
     border-radius: 0.5rem;
     box-shadow: 0 8px 24px rgba(102, 126, 234, 0.3), 0 0 0 100vmax rgba(0, 0, 0, 0.3);
@@ -417,7 +417,7 @@
 
 .book-search-results .list-group-item {
     border: none;
-    border-bottom: 1px solid #e9ecef;
+    border-bottom: 1px solid var(--gr-line-2);
     transition: all 0.2s;
 }
 
@@ -445,16 +445,16 @@
     justify-content: center;
     border-width: 2px;
     transition: all 0.2s;
-    background: white;
+    background: var(--gr-surface);
 }
 
 .media-type-ebook {
     border-color: #0066CC;
-    color: #0066CC;
+    color: var(--gr-blue-text);
 }
 
 .media-type-ebook i {
-    color: #0066CC;
+    color: var(--gr-blue-text);
 }
 
 .media-type-audio {
@@ -468,11 +468,11 @@
 
 .media-type-physical {
     border-color: #6B4BA3;
-    color: #6B4BA3;
+    color: var(--gr-purple-text);
 }
 
 .media-type-physical i {
-    color: #6B4BA3;
+    color: var(--gr-purple-text);
 }
 
 .media-type-btn:hover {
@@ -580,8 +580,8 @@
 }
 
 .reorder-item {
-    background: white;
-    border: 1px solid #dee2e6;
+    background: var(--gr-surface);
+    border: 1px solid var(--gr-line);
     border-radius: 0.375rem;
     padding: 0.75rem;
     margin-bottom: 0.5rem;
@@ -594,22 +594,22 @@
 }
 
 .reorder-item:hover {
-    background: #f8f9fa;
+    background: var(--gr-soft);
     box-shadow: 0 2px 4px rgba(0,0,0,0.1);
 }
 
 .reorder-item.sortable-ghost {
     opacity: 0.4;
-    background: #e9ecef;
+    background: var(--gr-fill-2);
 }
 
 .reorder-item.sortable-chosen {
-    background: #e7f1ff;
+    background: var(--gr-tint-blue);
     border-color: #0d6efd;
 }
 
 .reorder-item.selected {
-    background: #fff3cd;
+    background: var(--gr-tint-yellow);
     border-color: #ffc107;
 }
 
@@ -624,7 +624,7 @@
 }
 
 .reorder-drag-handle {
-    color: #6c757d;
+    color: var(--gr-muted);
     cursor: grab;
     font-size: 1.2rem;
     flex-shrink: 0;
@@ -644,7 +644,7 @@
 
 .reorder-item-author {
     font-size: 0.875rem;
-    color: #6c757d;
+    color: var(--gr-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -652,7 +652,7 @@
 
 .reorder-item-series {
     font-size: 0.75rem;
-    color: #9b59b6;
+    color: var(--gr-purple-text);
     font-style: italic;
     white-space: nowrap;
     overflow: hidden;
@@ -678,7 +678,7 @@
 }
 
 .reorder-item-author {
-    color: #6c757d;
+    color: var(--gr-muted);
     font-size: 0.875rem;
     margin: 0;
     white-space: nowrap;
@@ -695,23 +695,23 @@
 .stat-chip {
     display: inline-flex; align-items: center; gap: 5px;
     padding: 3px 9px; border-radius: 999px;
-    background: #f1f3f5; cursor: pointer; user-select: none;
+    background: var(--gr-fill); cursor: pointer; user-select: none;
     border: 2px solid transparent; transition: all 0.12s; line-height: 1;
 }
 .stat-chip i { font-size: 0.9rem; }
 .stat-chip strong { font-size: 0.9rem; }
-.stat-chip:hover { background: #e9ecef; }
-.stat-chip.active { border-color: currentColor; background: #fff; }
+.stat-chip:hover { background: var(--gr-fill-2); }
+.stat-chip.active { border-color: currentColor; background: var(--gr-surface); }
 
 /* Floating clear (X) inside the search box */
 #searchInput { padding-right: 38px; }
 .lib-search-clear {
     position: absolute; top: 50%; right: 5px; transform: translateY(-50%);
     width: 30px; height: 30px; border: none; background: transparent;
-    color: #adb5bd; cursor: pointer; border-radius: 50%;
+    color: var(--gr-faint); cursor: pointer; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
 }
-.lib-search-clear:hover { color: #6c757d; background: #f1f3f5; }
+.lib-search-clear:hover { color: var(--gr-muted); background: var(--gr-fill); }
 
 @media (max-width: 575.98px) {
     .stat-chips { gap: 4px; }
@@ -1290,7 +1290,7 @@ function createProgressSection(reading, book) {
     const mediaColor = mediaColors[reading.media] || '#28a745';
 
     return `
-        <div class="pt-2 tbr-card-dates" style="border-top: 1px solid #dee2e6;">
+        <div class="pt-2 tbr-card-dates" style="border-top: 1px solid var(--gr-line);">
             <!-- Date info row: start | days | end (always present, TBD when unknown) -->
             <div class="d-flex justify-content-between align-items-center text-sm mb-2">
                 <div class="text-muted">
@@ -1309,14 +1309,14 @@ function createProgressSection(reading, book) {
             <!-- Progress bar — only for started (paused) books on TBR. Not-started
                  books render no bar at all (no pointless "Not started" sliver, #65). -->
             ${reading.date_started ? `
-            <div style="position: relative; height: 24px; background-color: #e9ecef; border-radius: 4px; overflow: hidden;">
+            <div style="position: relative; height: 24px; background-color: var(--gr-fill-2); border-radius: 4px; overflow: hidden;">
                 <div style="position: absolute; left: 0; top: 0; height: 100%; background-color: ${mediaColor}; border-radius: 4px; width: ${targetProgress}%; transition: width 0.3s ease;"></div>
                 ${targetProgress > 0 ? `
-                    <div style="position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 0.7rem; font-weight: 600; color: #212529; z-index: 1; white-space: nowrap; background-color: rgba(255, 255, 255, 0.85); padding: 1px 6px; border-radius: 2px;">
+                    <div style="position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 0.7rem; font-weight: 600; color: var(--gr-ink); z-index: 1; white-space: nowrap; background-color: rgba(255, 255, 255, 0.85); padding: 1px 6px; border-radius: 2px;">
                         ${targetProgress.toFixed(1)}%${targetPage ? ' · p. ' + targetPage + (totalPages ? '/' + totalPages : '') : ''}
                     </div>
                 ` : `
-                    <div style="position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 0.75rem; font-weight: 600; color: #495057; z-index: 1;">
+                    <div style="position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 0.75rem; font-weight: 600; color: var(--gr-ink-3); z-index: 1;">
                         ${emptyLabel}
                     </div>
                 `}

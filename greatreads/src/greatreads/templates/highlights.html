@@ -56,22 +56,22 @@
 .lib-search-clear {
     position: absolute; top: 50%; right: 5px; transform: translateY(-50%);
     width: 30px; height: 30px; border: none; background: transparent;
-    color: #adb5bd; cursor: pointer; border-radius: 50%;
+    color: var(--gr-faint); cursor: pointer; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
 }
-.lib-search-clear:hover { color: #6c757d; background: #f1f3f5; }
+.lib-search-clear:hover { color: var(--gr-muted); background: var(--gr-fill); }
 
 .hl-book-card { border-left: 4px solid var(--primary-color, #667eea); }
 .hl-book-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.hl-book-author { color: #6c757d; font-weight: 400; font-size: 0.9rem; }
-.hl-item { padding: 10px 0; border-top: 1px solid #f0f0f0; }
+.hl-book-author { color: var(--gr-muted); font-weight: 400; font-size: 0.9rem; }
+.hl-item { padding: 10px 0; border-top: 1px solid var(--gr-line-2); }
 .hl-item:first-of-type { border-top: none; }
 .hl-quote {
     border-left: 3px solid #ffd54f; padding: 4px 0 4px 12px; margin: 4px 0;
-    color: #333; font-style: italic; white-space: pre-wrap;
+    color: var(--gr-ink-2); font-style: italic; white-space: pre-wrap;
 }
 .hl-item.bookmark .hl-quote { border-left-color: #4aa3ff; font-style: normal; }
-.hl-item-meta { font-size: 0.78rem; color: #adb5bd; }
+.hl-item-meta { font-size: 0.78rem; color: var(--gr-faint); }
 </style>
 <script>
 const EREADER_API = 'http://100.69.184.113:8092/api';

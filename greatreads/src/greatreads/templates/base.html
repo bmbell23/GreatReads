@@ -34,6 +34,34 @@
     <!-- General Meta Tags -->
     <meta name="description" content="{% block meta_description %}GreatReads is an interactive reading tracker that helps you manage your TBR list, track reading progress, and analyze your reading habits.{% endblock %}">
 
+    <script>
+        // #434: app theme (light | dark | system), applied before first paint so dark
+        // never flashes white. localStorage 'gr.theme' is this device's copy of the
+        // app_theme setting (refreshed below); the reader and player read it too.
+        window.GRTheme = (function () {
+            var mq = window.matchMedia('(prefers-color-scheme: dark)');
+            function get() {
+                var t = null;
+                try { t = localStorage.getItem('gr.theme'); } catch (e) {}
+                return (t === 'dark' || t === 'system') ? t : 'light';
+            }
+            function apply() {
+                var t = get();
+                document.documentElement.setAttribute('data-bs-theme',
+                    t === 'dark' || (t === 'system' && mq.matches) ? 'dark' : 'light');
+            }
+            function set(t) {
+                try { localStorage.setItem('gr.theme', t); } catch (e) {}
+                apply();
+            }
+            if (mq.addEventListener) mq.addEventListener('change', apply);
+            window.addEventListener('storage', function (e) { if (e.key === 'gr.theme') apply(); });
+            window.addEventListener('pageshow', apply);
+            apply();
+            return { get: get, set: set };
+        })();
+    </script>
+
     <!-- Bootstrap CSS (vendored locally for offline support) -->
     <link href="{{ url_for('static', path='/vendor/bootstrap/css/bootstrap.min.css') }}" rel="stylesheet">
 
@@ -41,7 +69,7 @@
     <link href="{{ url_for('static', path='/vendor/fontawesome/css/all.min.css') }}" rel="stylesheet">
 
     <!-- Custom CSS -->
-    <link href="{{ url_for('static', path='/css/style.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', path='/css/style.css') }}?v={{ asset_ver }}" rel="stylesheet">
 
     <!-- App loading overlay (#28): a quote screen over the cold/inter-page load
          so navigation never flashes black, and data-heavy pages can hold it
@@ -49,7 +77,7 @@
     <style>
         .app-loading {
             position: fixed; inset: 0; z-index: 20000;
-            background: #ffffff; color: #212529;
+            background: var(--gr-page); color: var(--gr-ink);
             display: flex; align-items: center; justify-content: center;
             text-align: center; padding: 24px;
             transition: opacity .25s ease;
@@ -60,7 +88,7 @@
             -webkit-background-clip: text; background-clip: text; color: transparent;
         }
         .app-loading-quote {
-            color: #6c757d; font-style: italic; max-width: 520px;
+            color: var(--gr-muted); font-style: italic; max-width: 520px;
             line-height: 1.5; font-size: 15px;
         }
         /* #361: the Android shell serves cached pages offline and tags <html> with
@@ -80,18 +108,18 @@
         }
         html.gr-android #gr-bottom-nav {
             position: fixed; left: 0; right: 0; bottom: 0; z-index: 1029; display: flex; /* under modals (1050+) */
-            background: rgba(255, 255, 255, .94);
+            background: var(--gr-glass);
             -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-            border-top: 1px solid #e9ecef; box-shadow: 0 -2px 12px rgba(0, 0, 0, .05);
+            border-top: 1px solid var(--gr-line-2); box-shadow: 0 -2px 12px rgba(0, 0, 0, .05);
             padding: 7px 2px calc(2px + var(--gr-inset-bottom, max(env(safe-area-inset-bottom, 0px), 18px)));
         }
         #gr-bottom-nav a {
             flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
-            position: relative; color: #8a929a; text-decoration: none;
+            position: relative; color: var(--gr-muted-2); text-decoration: none;
             font-size: 10px; letter-spacing: .02em; -webkit-tap-highlight-color: transparent;
         }
         #gr-bottom-nav a i { font-size: 19px; line-height: 22px; }
-        #gr-bottom-nav a.on { color: #6B4BA3; font-weight: 600; }
+        #gr-bottom-nav a.on { color: var(--gr-purple-text); font-weight: 600; }
         #gr-bottom-nav .gr-bn-dot {
             display: none; position: absolute; top: -1px; left: calc(50% + 7px);
             width: 8px; height: 8px; border-radius: 50%; background: #dc3545;
@@ -604,6 +632,22 @@
     } else {
         loadLeftHandedModeSetting();
     }
+    </script>
+
+    <!-- #434: pick up a theme chosen on another device (the setting is the source of truth). -->
+    <script>
+    async function syncAppTheme() {
+        const before = GRTheme.get();
+        try {
+            const r = await GreatReads.apiCall('/settings/app_theme', { silent: true });
+            // Skip if it was changed here while the request was in flight.
+            if (r && r.setting_value && GRTheme.get() === before && r.setting_value !== before) {
+                GRTheme.set(r.setting_value);
+            }
+        } catch (e) { /* never set, or offline: keep this device's copy */ }
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncAppTheme);
+    else syncAppTheme();
     </script>
 
     <!-- Mountain Time clock -->

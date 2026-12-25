@@ -557,7 +557,7 @@ function libbySeriesMini(r, i) {
         : `<span class="badge bg-warning text-dark" style="font-size:.6rem;">${esc(libbyWaitText(r.estimatedWaitDays))}</span>`;
     const idx = (r.seriesIndex !== '' && r.seriesIndex != null) ? `#${esc(String(r.seriesIndex))} ` : '';
     return `<div class="col-4 col-md-3"><div class="gba-clickable" style="cursor:pointer;" onclick="libbyOpenSeriesItem(${i})" title="${esc(dispTitle(r.title))}">
-        <div style="aspect-ratio:2/3;background:#e9ecef;border-radius:4px;overflow:hidden;">${cover}</div>
+        <div style="aspect-ratio:2/3;background:var(--gr-fill-2);border-radius:4px;overflow:hidden;">${cover}</div>
         <div class="small text-truncate mt-1">${idx}${esc(dispTitle(r.title))}</div>
         <div>${avail}</div></div></div>`;
 }

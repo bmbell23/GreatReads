@@ -49,11 +49,11 @@
     <div class="stat-chip stat-chip-static text-primary" title="Total entries">
         <i class="fas fa-book"></i><strong id="totalBooks">-</strong>
     </div>
-    <div class="stat-filter stat-chip" style="color:#0066CC;" title="Ebook"
+    <div class="stat-filter stat-chip" style="color:var(--gr-blue-text);" title="Ebook"
          data-filter-type="media-type" data-filter-value="ebook" onclick="toggleFilter(this)">
         <i class="fas fa-tablet-alt"></i><strong id="ebookCount">-</strong>
     </div>
-    <div class="stat-filter stat-chip" style="color:#6B4BA3;" title="Physical"
+    <div class="stat-filter stat-chip" style="color:var(--gr-purple-text);" title="Physical"
          data-filter-type="media-type" data-filter-value="physical" onclick="toggleFilter(this)">
         <i class="fas fa-book"></i><strong id="physicalCount">-</strong>
     </div>
@@ -71,25 +71,25 @@
 .stat-chip {
     display: inline-flex; align-items: center; gap: 5px;
     padding: 3px 9px; border-radius: 999px;
-    background: #f1f3f5; cursor: pointer; user-select: none;
+    background: var(--gr-fill); cursor: pointer; user-select: none;
     border: 2px solid transparent; transition: all 0.12s; line-height: 1;
 }
 .stat-chip i { font-size: 0.9rem; }
 .stat-chip strong { font-size: 0.9rem; }
-.stat-chip:hover { background: #e9ecef; }
-.stat-chip.active { border-color: currentColor; background: #fff; }
+.stat-chip:hover { background: var(--gr-fill-2); }
+.stat-chip.active { border-color: currentColor; background: var(--gr-surface); }
 /* Total is a count, not a filter — no pointer / hover. */
 .stat-chip-static { cursor: default; }
-.stat-chip-static:hover { background: #f1f3f5; }
+.stat-chip-static:hover { background: var(--gr-fill); }
 
 #searchInput { padding-right: 38px; }
 .lib-search-clear {
     position: absolute; top: 50%; right: 5px; transform: translateY(-50%);
     width: 30px; height: 30px; border: none; background: transparent;
-    color: #adb5bd; cursor: pointer; border-radius: 50%;
+    color: var(--gr-faint); cursor: pointer; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
 }
-.lib-search-clear:hover { color: #6c757d; background: #f1f3f5; }
+.lib-search-clear:hover { color: var(--gr-muted); background: var(--gr-fill); }
 
 @media (max-width: 575.98px) {
     .stat-chips { gap: 4px; }
@@ -206,12 +206,12 @@
                                 <div class="card-body py-3">
                                     <div class="d-flex justify-content-center gap-3 align-items-center" style="min-height: 80px;">
                                         <div>
-                                            <small class="d-block" style="color: #0066CC;">Ebook</small>
-                                            <strong id="reportEbookCount" class="fs-4" style="color: #0066CC;">-</strong>
+                                            <small class="d-block" style="color: var(--gr-blue-text);">Ebook</small>
+                                            <strong id="reportEbookCount" class="fs-4" style="color: var(--gr-blue-text);">-</strong>
                                         </div>
                                         <div>
-                                            <small class="d-block" style="color: #6B4BA3;">Physical</small>
-                                            <strong id="reportPhysicalCount" class="fs-4" style="color: #6B4BA3;">-</strong>
+                                            <small class="d-block" style="color: var(--gr-purple-text);">Physical</small>
+                                            <strong id="reportPhysicalCount" class="fs-4" style="color: var(--gr-purple-text);">-</strong>
                                         </div>
                                         <div>
                                             <small class="d-block" style="color: #FF6600;">Audio</small>
@@ -660,7 +660,7 @@ function createReadingCard(reading, index) {
                         <!-- Finished reading: start | days | end (same layout/format as
                              TBR, no bar). Pinned to the bottom so it's always in the same
                              place regardless of the elements above. -->
-                        <div class="pt-2 tbr-card-dates" style="border-top: 1px solid #dee2e6;">
+                        <div class="pt-2 tbr-card-dates" style="border-top: 1px solid var(--gr-line);">
                             <div class="d-flex justify-content-between align-items-center text-sm">
                                 <div class="text-muted">
                                     <i class="fas fa-play-circle" style="width: 16px; color: #28a745;"></i>
@@ -1372,6 +1372,7 @@ async function downloadSingleImage() {
     // Generate canvas
     const canvas = await html2canvas(reportElement, {
         backgroundColor: '#ffffff',
+        onclone: d => d.documentElement.setAttribute('data-bs-theme', 'light'), // #434: shared images stay light
         scale: 2,
         logging: false,
         useCORS: true,
@@ -1426,6 +1427,7 @@ async function downloadAnnualReportMultiImage() {
     // 1. Generate stats + charts image
     const statsCanvas = await html2canvas(reportElement, {
         backgroundColor: '#ffffff',
+        onclone: d => d.documentElement.setAttribute('data-bs-theme', 'light'), // #434: shared images stay light
         scale: 2,
         logging: false,
         useCORS: true,
@@ -1488,6 +1490,7 @@ async function downloadAnnualReportMultiImage() {
         // Generate canvas for this month
         const monthCanvas = await html2canvas(reportElement, {
             backgroundColor: '#ffffff',
+            onclone: d => d.documentElement.setAttribute('data-bs-theme', 'light'), // #434: shared images stay light
             scale: 2,
             logging: false,
             useCORS: true,
