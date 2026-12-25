@@ -3,8 +3,9 @@
 {% block title %}Settings - GreatReads{% endblock %}
 
 {% block content %}
+<div class="gs" id="gs">
 <!-- Header: title + icon on one row (matches Library/TBR/Journal) -->
-<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 gs-top">
     <div class="page-header-bookish mb-0">
         <div class="page-header-icon"><i class="fas fa-cog"></i></div>
         <div class="page-header-content"><h1 class="page-header-title mb-0">Settings</h1></div>
@@ -18,13 +19,753 @@
     <button class="btn btn-sm btn-warning" type="button" onclick="openDupQueueLoaded(0)">Review now</button>
 </div>
 
-<div class="row">
-    <div class="col-lg-8">
+<style>
+/* #444: Settings = a menu of sections. Phone: the menu, then one section at a time.
+   Desktop: menu on the left, section on the right. */
+.gs { max-width: 1040px; }
+.gs-group { font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--gr-muted); margin: 1.4rem .9rem .45rem; }
+.gs-menu > .gs-group:first-child { margin-top: .25rem; }
+.gs-list { background: var(--gr-surface); border: 1px solid var(--gr-line-2); border-radius: 18px; overflow: hidden; }
+.gs-row { display: flex; align-items: center; gap: .85rem; padding: .7rem .9rem; min-height: 60px;
+    color: var(--gr-ink); text-decoration: none; position: relative; -webkit-tap-highlight-color: transparent; }
+.gs-row + .gs-row::before { content: ""; position: absolute; top: 0; right: 0; left: 3.95rem; border-top: 1px solid var(--gr-line-2); }
+.gs-row:hover { color: var(--gr-ink); background: var(--gr-soft); }
+.gs-row:active { background: var(--gr-fill); }
+.gs-ico { flex: 0 0 34px; height: 34px; border-radius: 10px; color: #fff; display: flex; align-items: center; justify-content: center; font-size: .95rem; }
+.gs-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.gs-name { font-weight: 600; }
+.gs-sub { font-size: .82rem; color: var(--gr-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-badge { background: #dc3545; color: #fff; font-size: .75rem; font-weight: 700; border-radius: 999px; padding: .1rem .5rem; }
+.gs-chev { color: var(--gr-faint); font-size: .75rem; }
+.gs-pane { display: none; }
+.gs-pane.on { display: block; animation: gs-in .16s ease-out; }
+@keyframes gs-in { from { opacity: 0; transform: translateX(10px); } }
+@media (prefers-reduced-motion: reduce) { .gs-pane.on { animation: none; } }
+.gs-pane-head { display: flex; align-items: center; gap: .5rem; margin-bottom: 1rem; }
+.gs-pane-head h2 { font-size: 1.6rem; font-weight: 700; color: var(--gr-title); margin: 0; }
+.gs-back { width: 44px; height: 44px; margin-left: -.6rem; border: 0; border-radius: 50%; background: none; color: var(--gr-link); font-size: 1.1rem; }
+.gs-back:active { background: var(--gr-fill); }
+.gs-pane .card, .gs-pane .card:hover { border: 1px solid var(--gr-line-2); border-radius: 18px; box-shadow: none; }
+.gs-pane .card-header { background: none; border: 0; padding: 1rem 1.1rem 0; }
+.gs-pane .card-header h5 { font-size: 1.02rem; font-weight: 600; }
+.gs-pane .card-header h5 i { display: none; }
+.gs-pane .card-body { padding: 1rem 1.1rem 1.1rem; }
+.gs-pane .table { --bs-table-bg: transparent; }
+.gs-field { display: flex; align-items: center; gap: .75rem; margin-bottom: .75rem; }
+.gs-field label { flex: 0 0 92px; }
+.gs-field .form-control { max-width: 150px; }
+.gs-more summary { cursor: pointer; color: var(--gr-link); font-size: .9rem; padding: .35rem 0; }
+.gs-pane .form-switch { min-height: 32px; display: flex; align-items: center; }
+.gs-pane .form-switch .form-check-input { width: 2.9em; height: 1.6em; margin-top: 0; margin-right: .7em; flex: none; }
+@media (max-width: 991.98px) {
+    .gs.open .gs-menu, .gs.open .gs-top, .gs.open #dd-banner { display: none !important; }
+}
+@media (min-width: 992px) {
+    .gs-cols { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 2rem; align-items: start; }
+    .gs-back { display: none; }
+    .gs-pane-head { min-height: 44px; }
+    .gs-row.on { background: var(--gr-tint-blue); }
+}
+</style>
+
+<div class="gs-cols">
+    <nav class="gs-menu" aria-label="Settings sections">
+        <div class="gs-group">Reading</div>
+        <div class="gs-list">
+            <a class="gs-row" href="#speed" data-pane="speed">
+                <span class="gs-ico" style="background:#0a84ff"><i class="fas fa-gauge-high"></i></span>
+                <span class="gs-txt"><span class="gs-name">Reading speed</span><span class="gs-sub" id="gs-sub-speed">How your estimates are worked out</span></span>
+                <span class="gs-badge d-none" id="gs-badge-speed"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+            <a class="gs-row" href="#goals" data-pane="goals">
+                <span class="gs-ico" style="background:#ff6b22"><i class="fas fa-bullseye"></i></span>
+                <span class="gs-txt"><span class="gs-name">Goals &amp; charts</span><span class="gs-sub" id="gs-sub-goals">Daily goals and default chart</span></span>
+                <span class="gs-badge d-none" id="gs-badge-goals"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+            <a class="gs-row" href="#reader" data-pane="reader">
+                <span class="gs-ico" style="background:#8640c0"><i class="fas fa-book-open"></i></span>
+                <span class="gs-txt"><span class="gs-name">Reader</span><span class="gs-sub" id="gs-sub-reader">Screen, page timing, lookups, music</span></span>
+                <span class="gs-badge d-none" id="gs-badge-reader"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+        </div>
+        <div class="gs-group">Library</div>
+        <div class="gs-list">
+            <a class="gs-row" href="#duplicates" data-pane="duplicates">
+                <span class="gs-ico" style="background:#e0a100"><i class="fas fa-clone"></i></span>
+                <span class="gs-txt"><span class="gs-name">Duplicates &amp; cleanup</span><span class="gs-sub" id="gs-sub-duplicates">Merge double records</span></span>
+                <span class="gs-badge d-none" id="gs-badge-duplicates"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+            <a class="gs-row" href="#genres" data-pane="genres">
+                <span class="gs-ico" style="background:#23a55a"><i class="fas fa-tags"></i></span>
+                <span class="gs-txt"><span class="gs-name">Genres</span><span class="gs-sub" id="gs-sub-genres">Merge, rename, delete</span></span>
+                <span class="gs-badge d-none" id="gs-badge-genres"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+            <a class="gs-row" href="#metadata" data-pane="metadata">
+                <span class="gs-ico" style="background:#c940b0"><i class="fas fa-wand-magic-sparkles"></i></span>
+                <span class="gs-txt"><span class="gs-name">Missing details</span><span class="gs-sub" id="gs-sub-metadata">Fills in synopses, genres, covers</span></span>
+                <span class="gs-badge d-none" id="gs-badge-metadata"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+        </div>
+        <div class="gs-group">Libby</div>
+        <div class="gs-list">
+            <a class="gs-row" href="#holds" data-pane="holds">
+                <span class="gs-ico" style="background:#0f9d9a"><i class="fas fa-book-bookmark"></i></span>
+                <span class="gs-txt"><span class="gs-name">Ready holds</span><span class="gs-sub" id="gs-sub-holds">Borrow and import automatically</span></span>
+                <span class="gs-badge d-none" id="gs-badge-holds"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+            <a class="gs-row" href="#wishlist" data-pane="wishlist">
+                <span class="gs-ico" style="background:#0f9d9a"><i class="fas fa-cart-arrow-down"></i></span>
+                <span class="gs-txt"><span class="gs-name">Wishlist auto-borrow</span><span class="gs-sub" id="gs-sub-wishlist">Borrow or place holds from your wishlist</span></span>
+                <span class="gs-badge d-none" id="gs-badge-wishlist"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+            <a class="gs-row" href="#cards" data-pane="cards">
+                <span class="gs-ico" style="background:#0f9d9a"><i class="fas fa-id-card"></i></span>
+                <span class="gs-txt"><span class="gs-name">Library card limits</span><span class="gs-sub" id="gs-sub-cards">How hard each card is used</span></span>
+                <span class="gs-badge d-none" id="gs-badge-cards"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+        </div>
+        <div class="gs-group">App</div>
+        <div class="gs-list">
+            <a class="gs-row" href="#appearance" data-pane="appearance">
+                <span class="gs-ico" style="background:#5b5bd6"><i class="fas fa-circle-half-stroke"></i></span>
+                <span class="gs-txt"><span class="gs-name">Appearance</span><span class="gs-sub" id="gs-sub-appearance">Theme and layout</span></span>
+                <span class="gs-badge d-none" id="gs-badge-appearance"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+            <a class="gs-row" href="#update" data-pane="update">
+                <span class="gs-ico" style="background:#23a55a"><i class="fas fa-download"></i></span>
+                <span class="gs-txt"><span class="gs-name">App update</span><span class="gs-sub" id="gs-sub-update">Get the latest Android build</span></span>
+                <span class="gs-badge d-none" id="gs-badge-update"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+            <a class="gs-row" href="logs" data-pane="log">
+                <span class="gs-ico" style="background:#6c757d"><i class="fas fa-clipboard-list"></i></span>
+                <span class="gs-txt"><span class="gs-name">Activity log</span><span class="gs-sub" id="gs-sub-log">What ran in the background</span></span>
+                <span class="gs-badge d-none" id="gs-badge-log"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+            <a class="gs-row" href="#account" data-pane="account">
+                <span class="gs-ico" style="background:#6c757d"><i class="fas fa-user"></i></span>
+                <span class="gs-txt"><span class="gs-name">Account</span><span class="gs-sub" id="gs-sub-account">Password and log out</span></span>
+                <span class="gs-badge d-none" id="gs-badge-account"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+            <a class="gs-row" href="#about" data-pane="about">
+                <span class="gs-ico" style="background:#6c757d"><i class="fas fa-circle-info"></i></span>
+                <span class="gs-txt"><span class="gs-name">About</span><span class="gs-sub" id="gs-sub-about">Version and how things work</span></span>
+                <span class="gs-badge d-none" id="gs-badge-about"></span>
+                <i class="fas fa-chevron-right gs-chev"></i>
+            </a>
+        </div>
+    </nav>
+
+    <div class="gs-panes">
+    <section class="gs-pane" id="gs-speed" aria-label="Reading speed">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>Reading speed</h2>
+        </div>
+        <!-- WPD Mode Card -->
+        <div class="card mb-4">
+            <div class="card-header d-flex align-items-center justify-content-between">
+                <h5 class="mb-0">
+                    <i class="fas fa-magic me-2"></i>
+                    How your speed is worked out
+                </h5>
+                <span id="wpd-mode-badge" class="badge bg-secondary">Loading…</span>
+            </div>
+            <div class="card-body">
+                <p class="text-muted mb-3">
+                    Choose how Words Per Day is calculated for reading estimates.
+                    <strong>Auto</strong> derives WPD from your actual finished readings,
+                    weighted so that more recent books matter more.
+                    <strong>Manual</strong> uses the values you set below.
+                </p>
+
+                <div class="d-flex gap-3 mb-4">
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input" type="radio" name="wpdMode" id="wpdModeManual" value="manual" onchange="saveWpdMode()">
+                        <label class="form-check-label fw-semibold" for="wpdModeManual">
+                            <i class="fas fa-pencil-alt me-1 text-secondary"></i>Manual
+                        </label>
+                    </div>
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input" type="radio" name="wpdMode" id="wpdModeAuto" value="auto" onchange="saveWpdMode()">
+                        <label class="form-check-label fw-semibold" for="wpdModeAuto">
+                            <i class="fas fa-brain me-1 text-primary"></i>Auto (from history)
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Auto WPD preview table -->
+                <div id="auto-wpd-section" class="mb-3" style="display:none;">
+                    <h6 class="text-muted mb-2">
+                        <i class="fas fa-history me-1"></i>Auto-calculated WPD (from your reading history)
+                    </h6>
+                    <details class="gs-more mb-2"><summary>How each number was reached</summary><div id="auto-wpd-breakdown" class="small text-muted mt-2"></div></details>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Format</th>
+                                    <th class="text-end">Auto WPD</th>
+                                    <th class="text-end">Sample books</th>
+                                    <th class="text-end">Manual WPD</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><span class="media-badge-large ebook">Ebook</span></td>
+                                    <td class="text-end fw-bold" id="auto-ebook-wpd">—</td>
+                                    <td class="text-end text-muted small" id="auto-ebook-count">—</td>
+                                    <td class="text-end text-muted small" id="manual-ebook-wpd">—</td>
+                                </tr>
+                                <tr>
+                                    <td><span class="media-badge-large physical">Physical</span></td>
+                                    <td class="text-end fw-bold" id="auto-physical-wpd">—</td>
+                                    <td class="text-end text-muted small" id="auto-physical-count">—</td>
+                                    <td class="text-end text-muted small" id="manual-physical-wpd">—</td>
+                                </tr>
+                                <tr>
+                                    <td><span class="media-badge-large audio">Audio</span></td>
+                                    <td class="text-end fw-bold" id="auto-audio-wpd">—</td>
+                                    <td class="text-end text-muted small" id="auto-audio-count">—</td>
+                                    <td class="text-end text-muted small" id="manual-audio-wpd">—</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="text-muted small mt-2 mb-0">
+                        <i class="fas fa-info-circle me-1"></i>
+                        Weighted average — recent reads count more. Formats with no history fall back to Manual.
+                    </p>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- Reading Speeds Card (Manual values) -->
+        <div class="card mb-4">
+            <div class="card-header">
+                <h5 class="mb-0">
+                    <i class="fas fa-tachometer-alt me-2"></i>
+                    Manual speeds
+                </h5>
+            </div>
+            <div class="card-body">
+                <p class="text-muted mb-4">
+                    Set your average reading speed (words per day) for each format.
+                    Used when mode is <strong>Manual</strong>, and as a fallback for formats with no history when mode is <strong>Auto</strong>.
+                </p>
+
+                <form id="reading-speeds-form">
+                    <div class="gs-field">
+                        <label for="ebookWpd"><span class="media-badge-large ebook">Ebook</span></label>
+                        <input type="number" class="form-control" id="ebookWpd" name="ebook_wpd"
+                               min="1000" max="100000" step="1" inputmode="numeric" required>
+                        <span class="small text-muted">words a day</span>
+                    </div>
+                    <div class="gs-field">
+                        <label for="physicalWpd"><span class="media-badge-large physical">Physical</span></label>
+                        <input type="number" class="form-control" id="physicalWpd" name="physical_wpd"
+                               min="1000" max="100000" step="1" inputmode="numeric" required>
+                        <span class="small text-muted">words a day</span>
+                    </div>
+                    <div class="gs-field">
+                        <label for="audioWpd"><span class="media-badge-large audio">Audio</span></label>
+                        <input type="number" class="form-control" id="audioWpd" name="audio_wpd"
+                               min="1000" max="100000" step="1" inputmode="numeric" required>
+                        <span class="small text-muted">words a day</span>
+                    </div>
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-primary">
+                            Save speeds
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary" onclick="resetToDefaults()">
+                            Reset
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <details class="gs-more px-3 mb-4">
+            <summary>Typical speeds, and how to work out yours</summary>
+            <div class="pt-2">
+                <p class="mb-2">
+                    <strong>How to determine your reading speed:</strong>
+                </p>
+                <ul>
+                    <li>Track how long it takes you to read a few books</li>
+                    <li>Divide the word count by the number of days it took</li>
+                    <li>Average across multiple books for better accuracy</li>
+                </ul>
+                <p class="mb-2 mt-3">
+                    <strong>Typical reading speeds:</strong>
+                </p>
+                <ul>
+                    <li><strong>Ebook:</strong> 12,000-20,000 words/day</li>
+                    <li><strong>Physical books:</strong> 10,000-15,000 words/day</li>
+                    <li><strong>Audiobooks:</strong> 20,000-30,000 words/day (depends on playback speed)</li>
+                </ul>
+                <p class="text-muted small mt-3">
+                    Note: These settings only affect future estimates. Existing readings with manual
+                    overrides will not be changed.
+                </p>
+            </div>
+        </details>
+    </section>
+
+    <section class="gs-pane" id="gs-goals" aria-label="Goals &amp; charts">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>Goals &amp; charts</h2>
+        </div>
+        <!-- Daily Goal Tracking Card (#289) -->
+        <div class="card mb-4">
+            <div class="card-header">
+                <h5 class="mb-0">
+                    <i class="fas fa-bullseye me-2"></i>
+                    Daily goals
+                </h5>
+            </div>
+            <div class="card-body">
+                <p class="text-muted mb-4">
+                    Formats with a daily goal on Home and Stats. Turning one off only hides its goal: your TBR, dates and recorded reading don't change.
+                </p>
+
+                <form id="format-tracking-form" onchange="this.requestSubmit()">
+                    <div class="form-check form-switch mb-3">
+                        <input class="form-check-input" type="checkbox" role="switch" id="trackEbook" checked>
+                        <label class="form-check-label" for="trackEbook">
+                            <span class="media-badge-large ebook me-2">Ebook</span>
+                            Track a daily goal
+                        </label>
+                    </div>
+                    <div class="form-check form-switch mb-3">
+                        <input class="form-check-input" type="checkbox" role="switch" id="trackPhysical" checked>
+                        <label class="form-check-label" for="trackPhysical">
+                            <span class="media-badge-large physical me-2">Physical</span>
+                            Track a daily goal
+                        </label>
+                    </div>
+                    <div class="form-check form-switch mb-4">
+                        <input class="form-check-input" type="checkbox" role="switch" id="trackAudio" checked>
+                        <label class="form-check-label" for="trackAudio">
+                            <span class="media-badge-large audio me-2">Audio</span>
+                            Track a daily goal
+                        </label>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Chart Preferences Card -->
+        <div class="card mb-4">
+            <div class="card-header">
+                <h5 class="mb-0">
+                    <i class="fas fa-chart-bar me-2"></i>
+                    Charts
+                </h5>
+            </div>
+            <div class="card-body">
+                <p class="text-muted mb-4">
+                    Set your default metric for statistics charts. This will be applied to all charts that support multiple metrics (Books, Words, Pages).
+                </p>
+
+                <form id="chart-preferences-form" onchange="this.requestSubmit()">
+                    <div class="mb-3">
+                        <label for="defaultChartMetric" class="form-label">Default Chart Metric</label>
+                        <select class="form-select" id="defaultChartMetric" name="default_chart_metric">
+                            <option value="books">Books</option>
+                            <option value="words">Words</option>
+                            <option value="pages">Pages</option>
+                        </select>
+                        <div class="form-text">This will be the default view when you open the Statistics page</div>
+                    </div>
+
+                </form>
+            </div>
+        </div>
+    </section>
+
+    <section class="gs-pane" id="gs-reader" aria-label="Reader">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>Reader</h2>
+        </div>
+        <!-- Reader Card (Ereader reader settings — stored in this browser/device,
+             shared same-origin with the reader via localStorage) -->
+        <div class="card mb-4">
+            <div class="card-body">
+                <p class="text-muted mb-4">
+                    Settings for the EPUB / PDF reader. Stored on this device.
+                </p>
+
+                <form id="reader-settings-form">
+                    <div class="form-check form-switch mb-4">
+                        <input class="form-check-input" type="checkbox" id="readerKeepAwake" onchange="this.form.requestSubmit()">
+                        <label class="form-check-label" for="readerKeepAwake">
+                            Keep screen awake while reading
+                        </label>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-sm-6 mb-3">
+                            <label for="readerMinSec" class="form-label">Minimum seconds per page</label>
+                            <input type="number" class="form-control" id="readerMinSec" min="1" max="3600" step="1">
+                            <div class="form-text">Faster page turns are ignored (accidental swipes).</div>
+                        </div>
+                        <div class="col-sm-6 mb-3">
+                            <label for="readerMaxSec" class="form-label">Maximum seconds per page</label>
+                            <input type="number" class="form-control" id="readerMaxSec" min="1" max="3600" step="1">
+                            <div class="form-text">Longer pauses are ignored (phone put down).</div>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="readerDictUrl" class="form-label">Dictionary URL pattern</label>
+                        <input type="text" class="form-control" id="readerDictUrl"
+                               placeholder="https://www.merriam-webster.com/dictionary/{word}">
+                        <div class="form-text">Use <code>{word}</code> where the highlighted text goes.</div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="readerWikiUrl" class="form-label">Wiki / fandom URL pattern</label>
+                        <input type="text" class="form-control" id="readerWikiUrl"
+                               placeholder="https://en.wikipedia.org/wiki/Special:Search?search={word}">
+                        <div class="form-text">Use <code>{word}</code> as the placeholder. Per-fandom wikis work too.</div>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-save me-2"></i>Save Reader Settings
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Music Manager Card (#32) -->
+        <div class="card mb-4">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="fas fa-music me-2"></i>Ambient Music</h5>
+            </div>
+            <div class="card-body">
+                <p class="text-muted small mb-3">Manage the ambient tracks available while reading ebooks and physical books.</p>
+                <button type="button" class="btn btn-outline-primary" onclick="openMusicManager()">
+                    <i class="fas fa-sliders-h me-2"></i>Music Manager
+                </button>
+            </div>
+        </div>
+    </section>
+
+    <section class="gs-pane" id="gs-duplicates" aria-label="Duplicates &amp; cleanup">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>Duplicates &amp; cleanup</h2>
+        </div>
+        <!-- Duplicates & cleanup (#216) -->
+        <div class="card mb-4">
+            <div class="card-body">
+                <p class="text-muted small mb-2">Wishlist entries that match a book you already own
+                    (e.g. <em>Mindset</em> vs <em>Mindset: The New Psychology of Success</em>). “Compare &amp; merge”
+                    opens the review queue at that pair, with your owned copy as the one that is kept.</p>
+                <button class="btn btn-sm btn-primary mb-2" type="button" id="dd-review-all" onclick="openDupQueueLoaded(0)" disabled>
+                    <i class="fas fa-list-check me-1"></i>Review all (0)</button>
+                <button class="btn btn-sm btn-outline-secondary mb-2 ms-1" type="button" id="dd-load-list" onclick="ensureDuplicatesLoaded()">
+                    <i class="fas fa-list me-1"></i>Load full list &amp; blank rows</button>
+                <div class="d-flex justify-content-between border-bottom py-1">
+                    <span class="text-muted">Wishlist books you already own</span>
+                    <span class="font-monospace" id="dd-pair-count">…</span></div>
+                <div id="dd-pairs" class="small" style="max-height:300px;overflow-y:auto;"></div>
+                <!-- #344: two owned records of the same book; the older (lower id) is kept -->
+                <div class="d-flex justify-content-between border-bottom py-1 mt-2">
+                    <span class="text-muted">Owned books with a second record</span>
+                    <span class="font-monospace" id="dd-owned-count">…</span></div>
+                <div id="dd-owned-pairs" class="small" style="max-height:300px;overflow-y:auto;"></div>
+                <div class="d-flex justify-content-between border-bottom py-1 mt-2">
+                    <span class="text-muted">Blank-title rows</span>
+                    <span class="font-monospace" id="dd-blank-count">…</span></div>
+                <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+                    <button class="btn btn-sm btn-outline-danger" id="dd-purge" onclick="purgeBlankRows()" disabled>
+                        <i class="fas fa-trash me-1"></i>Delete blank rows</button>
+                    <span class="small text-muted" id="dd-status"></span>
+                </div>
+                <div class="form-text">Only blank rows that are not owned, have no import and no reading history
+                    are deleted. The database is backed up first.</div>
+            </div>
+        </div>
+    </section>
+
+    <section class="gs-pane" id="gs-genres" aria-label="Genres">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>Genres</h2>
+        </div>
+        <!-- Genre management (#167) -->
+        <div class="card mb-4">
+            <div class="card-body">
+                <div class="small text-muted mb-2" id="gm-total"></div>
+                <p class="text-muted small mb-2">Manage the genre vocabulary — search, tick several to
+                    merge into one (e.g. the many “… fiction” variants → “Fantasy”), rename, or delete.
+                    Changes apply across all books.</p>
+                <input class="form-control form-control-sm mb-2" id="gm-search" placeholder="Search genres…" oninput="gmRenderList()" autocomplete="off">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <span class="small text-muted" id="gm-selcount">0 selected</span>
+                    <span class="small">merge into</span>
+                    <select class="form-select form-select-sm" id="gm-target" style="max-width:230px;"></select>
+                    <button class="btn btn-sm btn-outline-primary" id="gm-merge-sel" onclick="mergeSelected()" disabled>Merge selected</button>
+                    <button class="btn btn-sm btn-outline-danger" id="gm-del-sel" onclick="deleteSelected()" disabled>Delete selected</button>
+                </div>
+                <div id="gm-list" class="border-top pe-3" style="max-height:340px;overflow-y:auto;"></div>
+            </div>
+        </div>
+    </section>
+
+    <section class="gs-pane" id="gs-metadata" aria-label="Missing details">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>Missing details</h2>
+        </div>
+        <!-- Metadata Backfill sweep (#166) -->
+        <div class="card mb-4">
+            <div class="card-body">
+                <p class="text-muted small mb-2">A background sweep fills in <strong>missing</strong> book
+                    metadata — synopsis, genres, public rating, publish date, page count — from Apple Books,
+                    Google Books and OpenLibrary. It only fills EMPTY fields (never overwrites Calibre or your
+                    edits) and spends a bounded slice of the daily Google quota.</p>
+                <div class="d-flex justify-content-between border-bottom py-1">
+                    <span class="text-muted">Books still missing fields</span>
+                    <span class="font-monospace" id="mbf-candidates">…</span></div>
+                <div class="d-flex justify-content-between border-bottom py-1">
+                    <span class="text-muted">Last scheduled run</span>
+                    <span class="font-monospace text-end" id="mbf-last">…</span></div>
+                <div class="d-flex justify-content-between py-1">
+                    <span class="text-muted">Google Books key</span>
+                    <span class="font-monospace" id="mbf-key">…</span></div>
+                <div class="row g-2 align-items-end mt-1">
+                    <div class="col-auto"><label class="form-label small mb-0">Books per run</label>
+                        <input type="number" class="form-control form-control-sm" id="mbf-batch" min="1" max="200" style="width:100px;"></div>
+                    <div class="col-auto"><label class="form-label small mb-0">Every (minutes)</label>
+                        <input type="number" class="form-control form-control-sm" id="mbf-interval" min="5" max="1440" style="width:120px;"></div>
+                    <div class="col-auto"><button class="btn btn-sm btn-outline-secondary" id="mbf-save" onclick="saveBackfillConfig()">Save cadence</button></div>
+                </div>
+                <div class="form-text">Higher batch / shorter interval fills faster but uses more of the ~1,000/day
+                    Google Books quota (each book ≈ 1 call). 10 books/60 min ≈ 240/day is safe; keep the daily
+                    total under ~800 to leave room for the release poll.</div>
+                <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+                    <button class="btn btn-sm btn-outline-primary" id="mbf-run" onclick="runBackfill()">
+                        <i class="fas fa-play me-1"></i>Run a batch now</button>
+                    <button class="btn btn-sm btn-outline-secondary" id="cov-run" onclick="upgradeCovers()"
+                            title="Find small/low-resolution covers and replace them with Apple Books hi-res">
+                        <i class="fas fa-image me-1"></i>Upgrade low-res covers</button>
+                    <span class="small text-muted" id="mbf-status"></span>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="gs-pane" id="gs-holds" aria-label="Ready holds">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>Ready holds</h2>
+        </div>
+        <!-- Libby auto-fulfill ready holds (#179) -->
+        <div class="card mb-4">
+            <div class="card-body">
+                <p class="text-muted small mb-2">When one of your Libby <strong>holds</strong> becomes available,
+                    automatically borrow it, download the ebook, and import it — then <strong>return the loan</strong>
+                    to free the copy, but <em>only after the import is confirmed</em> (if it can't confirm, the loan is
+                    left in place so the book is never lost). Ebook holds only.</p>
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" id="af-enabled" onchange="saveAutofulfill()">
+                    <label class="form-check-label" for="af-enabled">Enable auto-fulfill
+                        <span class="badge bg-secondary ms-1">off by default</span></label>
+                </div>
+                <div class="row g-2 align-items-end mt-1">
+                    <div class="col-auto"><label class="form-label small mb-0">Check every (minutes)</label>
+                        <input type="number" class="form-control form-control-sm" id="af-interval" min="5" max="1440" style="width:130px;"></div>
+                    <div class="col-auto"><label class="form-label small mb-0">Max borrows / run</label>
+                        <input type="number" class="form-control form-control-sm" id="af-max" min="1" max="10" style="width:120px;"></div>
+                    <div class="col-auto"><button class="btn btn-sm btn-outline-secondary" id="af-save" onclick="saveAutofulfill()">Save</button></div>
+                </div>
+                <div class="form-text">Respects your Libby loan limits by capping borrows per run. Newly-borrowed
+                    titles wait in a queue until their import is confirmed, then the loan is returned.</div>
+                <div class="d-flex justify-content-between border-top mt-2 py-1">
+                    <span class="text-muted">Awaiting import confirmation</span>
+                    <span class="font-monospace" id="af-pending">…</span></div>
+                <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+                    <button class="btn btn-sm btn-outline-primary" id="af-run" onclick="runAutofulfill()">
+                        <i class="fas fa-play me-1"></i>Run now</button>
+                    <span class="small text-muted" id="af-status"></span>
+                </div>
+                <div class="small text-muted mt-2" id="af-log"></div>
+            </div>
+        </div>
+    </section>
+
+    <section class="gs-pane" id="gs-wishlist" aria-label="Wishlist auto-borrow">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>Wishlist auto-borrow</h2>
+        </div>
+        <!-- Wishlist auto-acquire (#297) -->
+        <div class="card mb-4">
+            <div class="card-body">
+                <p class="text-muted small mb-2">Walks your Wishlist one book at a time. Per format it either
+                    <strong>borrows</strong> the book if a library has it available, <strong>places a hold</strong>
+                    (never past half of a card's hold limit), or <strong>records why not</strong> and backs off.
+                    Ebooks first; audiobooks only on cards that can be downloaded automatically. Title
+                    <em>and</em> author must match. Acts on your real Libby account, and needs Ready holds
+                    on to confirm imports and return loans.</p>
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" id="wa-enabled" onchange="saveWishlistAcquire()">
+                    <label class="form-check-label" for="wa-enabled">Enable wishlist auto-acquire
+                        <span class="badge bg-secondary ms-1">off by default</span></label>
+                </div>
+                <div class="row g-2 align-items-end mt-1">
+                    <div class="col-auto"><label class="form-label small mb-0">Run every (minutes)</label>
+                        <input type="number" class="form-control form-control-sm" id="wa-interval" min="1" max="1440" style="width:130px;"></div>
+                    <div class="col-auto"><label class="form-label small mb-0">Books tried per run</label>
+                        <input type="number" class="form-control form-control-sm" id="wa-tries" min="1" max="20" style="width:110px;"></div>
+                    <div class="col-auto"><button class="btn btn-sm btn-outline-secondary" id="wa-save" onclick="saveWishlistAcquire()">Save</button></div>
+                </div>
+                <div class="small mt-2" id="wa-warn"></div>
+                <div class="d-flex flex-wrap gap-1 border-top mt-2 pt-2" id="wa-counts"></div>
+                <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+                    <button class="btn btn-sm btn-outline-primary" id="wa-run" onclick="runWishlistAcquire()" disabled>
+                        <i class="fas fa-play me-1"></i>Run one now</button>
+                    <span class="small text-muted" id="wa-status"></span>
+                </div>
+                <details class="gs-more mt-2"><summary>Recent attempts</summary>
+                <div class="table-responsive mt-2">
+                    <table class="table table-sm small mb-0">
+                        <thead><tr><th>Book</th><th>Format</th><th>Status</th><th>Reason</th><th>When</th></tr></thead>
+                        <tbody id="wa-recent"><tr><td colspan="5" class="text-muted">…</td></tr></tbody>
+                    </table>
+                </div>
+                </details>
+            </div>
+        </div>
+    </section>
+
+    <section class="gs-pane" id="gs-cards" aria-label="Library card limits">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>Library card limits</h2>
+        </div>
+        <!-- Library card budget (#357) -->
+        <div class="card mb-4">
+            <div class="card-body">
+                <p class="text-muted small mb-2">OverDrive rate-limits a card that borrows and returns too
+                    much too fast. Wishlist auto-acquire and hold auto-fulfill share these limits: each card
+                    gets a rolling per-day and per-week allowance, all cards share a per-day cap, borrows go to the
+                    <strong>least recently used</strong> card, and a card OverDrive refuses is parked for 7 days.
+                    Auto-fulfill also keeps a loan at least the minimum days before returning it.</p>
+                <div class="row g-2 align-items-end">
+                    <div class="col-auto"><label class="form-label small mb-0">Per card / day</label>
+                        <input type="number" class="form-control form-control-sm" id="cb-per-day" min="0" max="50" style="width:100px;"></div>
+                    <div class="col-auto"><label class="form-label small mb-0">Per card / 7 days</label>
+                        <input type="number" class="form-control form-control-sm" id="cb-per-week" min="0" max="200" style="width:110px;"></div>
+                    <div class="col-auto"><label class="form-label small mb-0">All cards / day</label>
+                        <input type="number" class="form-control form-control-sm" id="cb-global" min="0" max="500" style="width:110px;"></div>
+                    <div class="col-auto"><label class="form-label small mb-0">Minimum loan days</label>
+                        <input type="number" class="form-control form-control-sm" id="cb-min-loan" min="0" max="21" step="0.5" style="width:120px;"></div>
+                    <div class="col-auto"><button class="btn btn-sm btn-outline-secondary" id="cb-save" onclick="saveCardBudget()">Save</button></div>
+                    <div class="col-auto small text-muted" id="cb-status"></div>
+                </div>
+                <div class="table-responsive mt-2">
+                    <table class="table table-sm small mb-0">
+                        <thead><tr><th>Card</th><th>Library</th><th>Today</th><th>This week</th><th>Cooldown until</th><th></th></tr></thead>
+                        <tbody id="cb-cards"><tr><td colspan="6" class="text-muted">…</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="gs-pane" id="gs-appearance" aria-label="Appearance">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>Appearance</h2>
+        </div>
+        <!-- Appearance (#434): saves on tap; stored as app_theme, applied by GRTheme (base.html) -->
+        <div class="card mb-4">
+            <div class="card-header">
+                <h5 class="mb-0">Theme</h5>
+            </div>
+            <div class="card-body">
+                <div class="btn-group w-100" role="group" aria-label="Theme">
+                    <input type="radio" class="btn-check" name="appTheme" id="themeLight" value="light" autocomplete="off">
+                    <label class="btn btn-outline-primary" for="themeLight"><i class="fas fa-sun me-2"></i>Light</label>
+                    <input type="radio" class="btn-check" name="appTheme" id="themeDark" value="dark" autocomplete="off">
+                    <label class="btn btn-outline-primary" for="themeDark"><i class="fas fa-moon me-2"></i>Dark</label>
+                    <input type="radio" class="btn-check" name="appTheme" id="themeSystem" value="system" autocomplete="off">
+                    <label class="btn btn-outline-primary" for="themeSystem"><i class="fas fa-circle-half-stroke me-2"></i>System</label>
+                </div>
+                <div class="form-text mt-2">Applies on all your devices. The reader follows it unless you pick a theme in its own Reading Options.</div>
+            </div>
+        </div>
+        <script>
+        (function () {
+            const radios = document.querySelectorAll('input[name="appTheme"]');
+            const show = () => radios.forEach(r => { r.checked = r.value === GRTheme.get(); });
+            show();
+            // base.html may pull a newer choice from the server after load.
+            new MutationObserver(show).observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
+            radios.forEach(r => r.addEventListener('change', async () => {
+                GRTheme.set(r.value);
+                try {
+                    await GreatReads.apiCall('/settings/app_theme', { method: 'PUT', data: { setting_value: r.value } });
+                } catch (e) {
+                    GreatReads.showToast('Theme changed on this device, but not saved for the others', 'error');
+                }
+            }));
+        })();
+        </script>
+
+        <!-- Left-Handed Mode Card -->
+        <div class="card mb-4">
+            <div class="card-header">
+                <h5 class="mb-0">
+                    <i class="fas fa-hand-paper me-2"></i>
+                    Left-Handed Mode
+                </h5>
+            </div>
+            <div class="card-body">
+                <p class="text-muted mb-4">
+                    Puts the menu button on the left in mobile browsers.
+                </p>
+
+                <form id="left-handed-form" onchange="this.requestSubmit()">
+                    <div class="form-check form-switch mb-3">
+                        <input class="form-check-input" type="checkbox" id="leftHandedMode" name="left_handed_mode">
+                        <label class="form-check-label" for="leftHandedMode">
+                            Enable left-handed mode
+                        </label>
+                    </div>
+
+                </form>
+            </div>
+        </div>
+    </section>
+
+    <section class="gs-pane" id="gs-update" aria-label="App update">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>App update</h2>
+        </div>
         <!-- App Update Card (#277) — Android app only; hidden in a browser. -->
         <div class="card mb-4" id="app-update-card" style="display:none;">
-            <div class="card-header">
-                <h5 class="mb-0"><i class="fas fa-download me-2"></i>App Update</h5>
-            </div>
             <div class="card-body">
                 <p class="text-muted small mb-3" id="app-update-summary">Checking for a new build\u2026</p>
                 <div class="progress mb-3 d-none" id="app-update-progress" style="height:8px;">
@@ -155,403 +896,13 @@
             check();
         });
         </script>
+    </section>
 
-        <!-- Appearance (#434): saves on tap; stored as app_theme, applied by GRTheme (base.html) -->
-        <div class="card mb-4">
-            <div class="card-header">
-                <h5 class="mb-0"><i class="fas fa-moon me-2"></i>Appearance</h5>
-            </div>
-            <div class="card-body">
-                <div class="btn-group w-100" role="group" aria-label="Theme">
-                    <input type="radio" class="btn-check" name="appTheme" id="themeLight" value="light" autocomplete="off">
-                    <label class="btn btn-outline-primary" for="themeLight"><i class="fas fa-sun me-2"></i>Light</label>
-                    <input type="radio" class="btn-check" name="appTheme" id="themeDark" value="dark" autocomplete="off">
-                    <label class="btn btn-outline-primary" for="themeDark"><i class="fas fa-moon me-2"></i>Dark</label>
-                    <input type="radio" class="btn-check" name="appTheme" id="themeSystem" value="system" autocomplete="off">
-                    <label class="btn btn-outline-primary" for="themeSystem"><i class="fas fa-circle-half-stroke me-2"></i>System</label>
-                </div>
-                <div class="form-text mt-2">Applies on all your devices. The reader follows it unless you pick a theme in its own Reading Options.</div>
-            </div>
+    <section class="gs-pane" id="gs-account" aria-label="Account">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>Account</h2>
         </div>
-        <script>
-        (function () {
-            const radios = document.querySelectorAll('input[name="appTheme"]');
-            const show = () => radios.forEach(r => { r.checked = r.value === GRTheme.get(); });
-            show();
-            // base.html may pull a newer choice from the server after load.
-            new MutationObserver(show).observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
-            radios.forEach(r => r.addEventListener('change', async () => {
-                GRTheme.set(r.value);
-                try {
-                    await GreatReads.apiCall('/settings/app_theme', { method: 'PUT', data: { setting_value: r.value } });
-                } catch (e) {
-                    GreatReads.showToast('Theme changed on this device, but not saved for the others', 'error');
-                }
-            }));
-        })();
-        </script>
-
-        <!-- App Icon Card (#242) -->
-        <div class="card mb-4">
-            <div class="card-header">
-                <h5 class="mb-0"><i class="fas fa-icons me-2"></i>App Icon</h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted small mb-3">Pick the app icon — updates the browser/tab icon everywhere, and the Android launcher icon (no rebuild). On Android the launcher may flicker on change, and the first time you may need to re-pin the home-screen shortcut once.</p>
-                <div id="app-icon-grid" class="d-flex flex-wrap gap-2"></div>
-            </div>
-        </div>
-        <script>
-        (function () {
-            const VARIANTS = [['default','Default'],['red','Red'],['blue','Blue'],['purple','Purple'],['pride','Pride'],['lesbian','Lesbian'],['bi_pride','Bi Pride'],['white','Minimal']];
-            const grid = document.getElementById('app-icon-grid');
-            const iconUrl = (rn) => `${window.APP_BASE_PATH || ''}/static/app-icons/${rn}.png?v=${rn}-3`;
-            let active = 'default';
-            function render() {
-                grid.innerHTML = VARIANTS.map(([rn, label]) => `
-                    <button type="button" class="ai-tile" data-rn="${rn}"
-                        style="border:2px solid ${rn===active?'#6f2da3':'var(--gr-line)'};border-radius:14px;background:var(--gr-surface);width:92px;padding:8px 6px;cursor:pointer;text-align:center;">
-                        <span style="display:block;width:64px;height:64px;border-radius:14px;margin:0 auto;background:var(--gr-fill);overflow:hidden;">
-                            <img src="${iconUrl(rn)}" alt="" style="width:64px;height:64px;display:block;opacity:0;transition:opacity .15s;" onload="this.style.opacity=1">
-                        </span>
-                        <div class="small mt-1" style="${rn===active?'font-weight:700;':''}">${label}</div>
-                    </button>`).join('');
-                grid.querySelectorAll('.ai-tile').forEach(b => b.onclick = () => choose(b.dataset.rn));
-            }
-            async function choose(rn) {
-                active = rn; render();
-                try { await GreatReads.apiCall('/settings/app_icon', { method: 'PUT', data: { setting_value: rn } }); } catch (_) {}
-                if (window.Android && window.Android.setLauncherIcon) { try { window.Android.setLauncherIcon(rn); } catch (_) {} }
-                if (window.grApplyFavicon) window.grApplyFavicon(rn);
-                if (window.GreatReads && GreatReads.showToast) GreatReads.showToast('App icon updated', 'success');
-            }
-            render();   // render the grid immediately so thumbnails load right away
-            (async () => {   // then update the active highlight once we know the saved choice
-                try { const d = await GreatReads.apiCall('/settings/app_icon'); if (d && d.setting_value && d.setting_value !== active) { active = d.setting_value; render(); } } catch (_) {}
-            })();
-        })();
-        </script>
-
-        <!-- WPD Mode Card -->
-        <div class="card mb-4">
-            <div class="card-header d-flex align-items-center justify-content-between">
-                <h5 class="mb-0">
-                    <i class="fas fa-magic me-2"></i>
-                    WPD Calculation Mode
-                </h5>
-                <span id="wpd-mode-badge" class="badge bg-secondary">Loading…</span>
-            </div>
-            <div class="card-body">
-                <p class="text-muted mb-3">
-                    Choose how Words Per Day is calculated for reading estimates.
-                    <strong>Auto</strong> derives WPD from your actual finished readings,
-                    weighted so that more recent books matter more.
-                    <strong>Manual</strong> uses the values you set below.
-                </p>
-
-                <div class="d-flex gap-3 mb-4">
-                    <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="radio" name="wpdMode" id="wpdModeManual" value="manual">
-                        <label class="form-check-label fw-semibold" for="wpdModeManual">
-                            <i class="fas fa-pencil-alt me-1 text-secondary"></i>Manual
-                        </label>
-                    </div>
-                    <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="radio" name="wpdMode" id="wpdModeAuto" value="auto">
-                        <label class="form-check-label fw-semibold" for="wpdModeAuto">
-                            <i class="fas fa-brain me-1 text-primary"></i>Auto (from history)
-                        </label>
-                    </div>
-                </div>
-
-                <!-- Auto WPD preview table -->
-                <div id="auto-wpd-section" class="mb-3" style="display:none;">
-                    <h6 class="text-muted mb-2">
-                        <i class="fas fa-history me-1"></i>Auto-calculated WPD (from your reading history)
-                    </h6>
-                    <div id="auto-wpd-breakdown" class="small text-muted mb-2"></div>
-                    <div class="table-responsive">
-                        <table class="table table-sm table-bordered align-middle mb-0">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>Format</th>
-                                    <th class="text-end">Auto WPD</th>
-                                    <th class="text-end">Sample books</th>
-                                    <th class="text-end">Manual WPD</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td><span class="media-badge-large ebook">Ebook</span></td>
-                                    <td class="text-end fw-bold" id="auto-ebook-wpd">—</td>
-                                    <td class="text-end text-muted small" id="auto-ebook-count">—</td>
-                                    <td class="text-end text-muted small" id="manual-ebook-wpd">—</td>
-                                </tr>
-                                <tr>
-                                    <td><span class="media-badge-large physical">Physical</span></td>
-                                    <td class="text-end fw-bold" id="auto-physical-wpd">—</td>
-                                    <td class="text-end text-muted small" id="auto-physical-count">—</td>
-                                    <td class="text-end text-muted small" id="manual-physical-wpd">—</td>
-                                </tr>
-                                <tr>
-                                    <td><span class="media-badge-large audio">Audio</span></td>
-                                    <td class="text-end fw-bold" id="auto-audio-wpd">—</td>
-                                    <td class="text-end text-muted small" id="auto-audio-count">—</td>
-                                    <td class="text-end text-muted small" id="manual-audio-wpd">—</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                    <p class="text-muted small mt-2 mb-0">
-                        <i class="fas fa-info-circle me-1"></i>
-                        Weighted average — recent reads count more. Formats with no history fall back to Manual.
-                    </p>
-                </div>
-
-                <button type="button" class="btn btn-primary" onclick="saveWpdMode()">
-                    <i class="fas fa-save me-2"></i>Save Mode
-                </button>
-            </div>
-        </div>
-
-        <!-- Reading Speeds Card (Manual values) -->
-        <div class="card mb-4">
-            <div class="card-header">
-                <h5 class="mb-0">
-                    <i class="fas fa-tachometer-alt me-2"></i>
-                    Manual Reading Speeds
-                </h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted mb-4">
-                    Set your average reading speed (words per day) for each format.
-                    Used when mode is <strong>Manual</strong>, and as a fallback for formats with no history when mode is <strong>Auto</strong>.
-                </p>
-
-                <form id="reading-speeds-form">
-                    <div class="mb-3">
-                        <label for="ebookWpd" class="form-label">
-                            <span class="media-badge-large ebook me-2">Ebook</span>
-                            Words Per Day
-                        </label>
-                        <input type="number" class="form-control" id="ebookWpd" name="ebook_wpd"
-                               min="1000" max="100000" step="1" required>
-                        <div class="form-text">Default: 15,000 words/day</div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label for="physicalWpd" class="form-label">
-                            <span class="media-badge-large physical me-2">Physical</span>
-                            Words Per Day
-                        </label>
-                        <input type="number" class="form-control" id="physicalWpd" name="physical_wpd"
-                               min="1000" max="100000" step="1" required>
-                        <div class="form-text">Default: 12,000 words/day</div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label for="audioWpd" class="form-label">
-                            <span class="media-badge-large audio me-2">Audio</span>
-                            Words Per Day
-                        </label>
-                        <input type="number" class="form-control" id="audioWpd" name="audio_wpd"
-                               min="1000" max="100000" step="1" required>
-                        <div class="form-text">Default: 25,000 words/day</div>
-                    </div>
-
-                    <div class="d-flex gap-2">
-                        <button type="submit" class="btn btn-primary">
-                            <i class="fas fa-save me-2"></i>Save Manual Speeds
-                        </button>
-                        <button type="button" class="btn btn-secondary" onclick="resetToDefaults()">
-                            <i class="fas fa-undo me-2"></i>Reset to Defaults
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-
-        <!-- Daily Goal Tracking Card (#289) -->
-        <div class="card mb-4">
-            <div class="card-header">
-                <h5 class="mb-0">
-                    <i class="fas fa-bullseye me-2"></i>
-                    Daily Goal Tracking
-                </h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted mb-4">
-                    Choose which formats you want a <strong>daily reading goal</strong> for.
-                    Switching a format off hides its progress bar on Home and its goal
-                    dots on Stats &mdash; useful when you're not reading that format
-                    consistently right now.
-                </p>
-                <div class="alert alert-light border small mb-4">
-                    <i class="fas fa-info-circle me-1"></i>
-                    This only affects <em>daily goals</em>. Your TBR queue, its order and
-                    all estimated start dates stay exactly the same, a book already in
-                    progress stays in progress, and any reading you do in that format is
-                    still recorded and still counts toward your totals.
-                </div>
-
-                <form id="format-tracking-form">
-                    <div class="form-check form-switch mb-3">
-                        <input class="form-check-input" type="checkbox" role="switch" id="trackEbook" checked>
-                        <label class="form-check-label" for="trackEbook">
-                            <span class="media-badge-large ebook me-2">Ebook</span>
-                            Track a daily goal
-                        </label>
-                    </div>
-                    <div class="form-check form-switch mb-3">
-                        <input class="form-check-input" type="checkbox" role="switch" id="trackPhysical" checked>
-                        <label class="form-check-label" for="trackPhysical">
-                            <span class="media-badge-large physical me-2">Physical</span>
-                            Track a daily goal
-                        </label>
-                    </div>
-                    <div class="form-check form-switch mb-4">
-                        <input class="form-check-input" type="checkbox" role="switch" id="trackAudio" checked>
-                        <label class="form-check-label" for="trackAudio">
-                            <span class="media-badge-large audio me-2">Audio</span>
-                            Track a daily goal
-                        </label>
-                    </div>
-                    <button type="submit" class="btn btn-primary">
-                        <i class="fas fa-save me-2"></i>Save Goal Tracking
-                    </button>
-                </form>
-            </div>
-        </div>
-
-        <!-- Chart Preferences Card -->
-        <div class="card mb-4">
-            <div class="card-header">
-                <h5 class="mb-0">
-                    <i class="fas fa-chart-bar me-2"></i>
-                    Chart Preferences
-                </h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted mb-4">
-                    Set your default metric for statistics charts. This will be applied to all charts that support multiple metrics (Books, Words, Pages).
-                </p>
-
-                <form id="chart-preferences-form">
-                    <div class="mb-3">
-                        <label for="defaultChartMetric" class="form-label">Default Chart Metric</label>
-                        <select class="form-select" id="defaultChartMetric" name="default_chart_metric">
-                            <option value="books">Books</option>
-                            <option value="words">Words</option>
-                            <option value="pages">Pages</option>
-                        </select>
-                        <div class="form-text">This will be the default view when you open the Statistics page</div>
-                    </div>
-
-                    <button type="submit" class="btn btn-primary">
-                        <i class="fas fa-save me-2"></i>Save Preference
-                    </button>
-                </form>
-            </div>
-        </div>
-
-        <!-- Left-Handed Mode Card -->
-        <div class="card mb-4">
-            <div class="card-header">
-                <h5 class="mb-0">
-                    <i class="fas fa-hand-paper me-2"></i>
-                    Left-Handed Mode
-                </h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted mb-4">
-                    Move the mobile menu button to the left side of the screen for easier access with your left hand.
-                </p>
-
-                <form id="left-handed-form">
-                    <div class="form-check form-switch mb-3">
-                        <input class="form-check-input" type="checkbox" id="leftHandedMode" name="left_handed_mode">
-                        <label class="form-check-label" for="leftHandedMode">
-                            Enable left-handed mode
-                        </label>
-                        <div class="form-text">The hamburger menu will appear on the left side on mobile devices</div>
-                    </div>
-
-                    <button type="submit" class="btn btn-primary">
-                        <i class="fas fa-save me-2"></i>Save Preference
-                    </button>
-                </form>
-            </div>
-        </div>
-
-        <!-- Reader Card (Ereader reader settings — stored in this browser/device,
-             shared same-origin with the reader via localStorage) -->
-        <div class="card mb-4">
-            <div class="card-header">
-                <h5 class="mb-0">
-                    <i class="fas fa-book-open me-2"></i>
-                    Reader
-                </h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted mb-4">
-                    Settings for the EPUB / PDF reader. Stored on this device.
-                </p>
-
-                <form id="reader-settings-form">
-                    <div class="form-check form-switch mb-4">
-                        <input class="form-check-input" type="checkbox" id="readerKeepAwake">
-                        <label class="form-check-label" for="readerKeepAwake">
-                            Keep screen awake while reading
-                        </label>
-                    </div>
-
-                    <div class="row">
-                        <div class="col-sm-6 mb-3">
-                            <label for="readerMinSec" class="form-label">Minimum seconds per page</label>
-                            <input type="number" class="form-control" id="readerMinSec" min="1" max="3600" step="1">
-                            <div class="form-text">Faster page turns are ignored (accidental swipes).</div>
-                        </div>
-                        <div class="col-sm-6 mb-3">
-                            <label for="readerMaxSec" class="form-label">Maximum seconds per page</label>
-                            <input type="number" class="form-control" id="readerMaxSec" min="1" max="3600" step="1">
-                            <div class="form-text">Longer pauses are ignored (phone put down).</div>
-                        </div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label for="readerDictUrl" class="form-label">Dictionary URL pattern</label>
-                        <input type="text" class="form-control" id="readerDictUrl"
-                               placeholder="https://www.merriam-webster.com/dictionary/{word}">
-                        <div class="form-text">Use <code>{word}</code> where the highlighted text goes.</div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label for="readerWikiUrl" class="form-label">Wiki / fandom URL pattern</label>
-                        <input type="text" class="form-control" id="readerWikiUrl"
-                               placeholder="https://en.wikipedia.org/wiki/Special:Search?search={word}">
-                        <div class="form-text">Use <code>{word}</code> as the placeholder. Per-fandom wikis work too.</div>
-                    </div>
-
-                    <button type="submit" class="btn btn-primary">
-                        <i class="fas fa-save me-2"></i>Save Reader Settings
-                    </button>
-                </form>
-            </div>
-        </div>
-
-        <!-- Music Manager Card (#32) -->
-        <div class="card mb-4">
-            <div class="card-header">
-                <h5 class="mb-0"><i class="fas fa-music me-2"></i>Ambient Music</h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted small mb-3">Manage the ambient tracks available while reading ebooks and physical books.</p>
-                <button type="button" class="btn btn-outline-primary" onclick="openMusicManager()">
-                    <i class="fas fa-sliders-h me-2"></i>Music Manager
-                </button>
-            </div>
-        </div>
-
         <!-- Change Password Card -->
         <div class="card mb-4">
             <div class="card-header">
@@ -588,269 +939,35 @@
             </div>
         </div>
 
-        <!-- Info Card -->
-        <div class="card">
+        <!-- Account Card (clock + logout, moved out of the top navbar) -->
+        <div class="card mb-4">
             <div class="card-header">
                 <h5 class="mb-0">
-                    <i class="fas fa-info-circle me-2"></i>
-                    About Reading Speeds
+                    <i class="fas fa-user-circle me-2"></i>
+                    Session
                 </h5>
             </div>
             <div class="card-body">
-                <p class="mb-2">
-                    <strong>How to determine your reading speed:</strong>
-                </p>
-                <ul>
-                    <li>Track how long it takes you to read a few books</li>
-                    <li>Divide the word count by the number of days it took</li>
-                    <li>Average across multiple books for better accuracy</li>
-                </ul>
-                <p class="mb-2 mt-3">
-                    <strong>Typical reading speeds:</strong>
-                </p>
-                <ul>
-                    <li><strong>Ebook:</strong> 12,000-20,000 words/day</li>
-                    <li><strong>Physical books:</strong> 10,000-15,000 words/day</li>
-                    <li><strong>Audiobooks:</strong> 20,000-30,000 words/day (depends on playback speed)</li>
-                </ul>
-                <p class="text-muted small mt-3">
-                    Note: These settings only affect future estimates. Existing readings with manual
-                    overrides will not be changed.
-                </p>
-            </div>
-        </div>
-
-        <!-- Genre management (#167) -->
-        <div class="card mb-4">
-            <div class="card-header d-flex align-items-center justify-content-between">
-                <h5 class="mb-0"><i class="fas fa-tags me-2"></i>Genres</h5>
-                <span class="small text-muted" id="gm-total"></span>
-            </div>
-            <div class="card-body">
-                <p class="text-muted small mb-2">Manage the genre vocabulary — search, tick several to
-                    merge into one (e.g. the many “… fiction” variants → “Fantasy”), rename, or delete.
-                    Changes apply across all books.</p>
-                <input class="form-control form-control-sm mb-2" id="gm-search" placeholder="Search genres…" oninput="gmRenderList()" autocomplete="off">
-                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-                    <span class="small text-muted" id="gm-selcount">0 selected</span>
-                    <span class="small">merge into</span>
-                    <select class="form-select form-select-sm" id="gm-target" style="max-width:230px;"></select>
-                    <button class="btn btn-sm btn-outline-primary" id="gm-merge-sel" onclick="mergeSelected()" disabled>Merge selected</button>
-                    <button class="btn btn-sm btn-outline-danger" id="gm-del-sel" onclick="deleteSelected()" disabled>Delete selected</button>
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                    <span class="text-muted">Current time (Mountain Time)</span>
+                    <span id="header-clock" class="font-monospace" style="font-variant-numeric: tabular-nums;">
+                        <span id="header-clock-time">--:-- --</span> <span class="text-muted">MT</span>
+                    </span>
                 </div>
-                <div id="gm-list" class="border-top pe-3" style="max-height:340px;overflow-y:auto;"></div>
-            </div>
-        </div>
-
-        <!-- Metadata Backfill sweep (#166) -->
-        <div class="card mb-4">
-            <div class="card-header d-flex align-items-center justify-content-between">
-                <h5 class="mb-0"><i class="fas fa-wand-magic-sparkles me-2"></i>Metadata Backfill</h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted small mb-2">A background sweep fills in <strong>missing</strong> book
-                    metadata — synopsis, genres, public rating, publish date, page count — from Apple Books,
-                    Google Books and OpenLibrary. It only fills EMPTY fields (never overwrites Calibre or your
-                    edits) and spends a bounded slice of the daily Google quota.</p>
-                <div class="d-flex justify-content-between border-bottom py-1">
-                    <span class="text-muted">Books still missing fields</span>
-                    <span class="font-monospace" id="mbf-candidates">…</span></div>
-                <div class="d-flex justify-content-between border-bottom py-1">
-                    <span class="text-muted">Last scheduled run</span>
-                    <span class="font-monospace text-end" id="mbf-last">…</span></div>
-                <div class="d-flex justify-content-between py-1">
-                    <span class="text-muted">Google Books key</span>
-                    <span class="font-monospace" id="mbf-key">…</span></div>
-                <div class="row g-2 align-items-end mt-1">
-                    <div class="col-auto"><label class="form-label small mb-0">Books per run</label>
-                        <input type="number" class="form-control form-control-sm" id="mbf-batch" min="1" max="200" style="width:100px;"></div>
-                    <div class="col-auto"><label class="form-label small mb-0">Every (minutes)</label>
-                        <input type="number" class="form-control form-control-sm" id="mbf-interval" min="5" max="1440" style="width:120px;"></div>
-                    <div class="col-auto"><button class="btn btn-sm btn-outline-secondary" id="mbf-save" onclick="saveBackfillConfig()">Save cadence</button></div>
-                </div>
-                <div class="form-text">Higher batch / shorter interval fills faster but uses more of the ~1,000/day
-                    Google Books quota (each book ≈ 1 call). 10 books/60 min ≈ 240/day is safe; keep the daily
-                    total under ~800 to leave room for the release poll.</div>
-                <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
-                    <button class="btn btn-sm btn-outline-primary" id="mbf-run" onclick="runBackfill()">
-                        <i class="fas fa-play me-1"></i>Run a batch now</button>
-                    <button class="btn btn-sm btn-outline-secondary" id="cov-run" onclick="upgradeCovers()"
-                            title="Find small/low-resolution covers and replace them with Apple Books hi-res">
-                        <i class="fas fa-image me-1"></i>Upgrade low-res covers</button>
-                    <span class="small text-muted" id="mbf-status"></span>
-                </div>
-            </div>
-        </div>
-
-        <!-- Duplicates & cleanup (#216) -->
-        <div class="card mb-4">
-            <div class="card-header d-flex align-items-center justify-content-between">
-                <h5 class="mb-0"><i class="fas fa-clone me-2"></i>Duplicates &amp; cleanup</h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted small mb-2">Wishlist entries that match a book you already own
-                    (e.g. <em>Mindset</em> vs <em>Mindset: The New Psychology of Success</em>). “Compare &amp; merge”
-                    opens the review queue at that pair, with your owned copy as the one that is kept.</p>
-                <button class="btn btn-sm btn-primary mb-2" type="button" id="dd-review-all" onclick="openDupQueueLoaded(0)" disabled>
-                    <i class="fas fa-list-check me-1"></i>Review all (0)</button>
-                <button class="btn btn-sm btn-outline-secondary mb-2 ms-1" type="button" id="dd-load-list" onclick="ensureDuplicatesLoaded()">
-                    <i class="fas fa-list me-1"></i>Load full list &amp; blank rows</button>
-                <div class="d-flex justify-content-between border-bottom py-1">
-                    <span class="text-muted">Wishlist books you already own</span>
-                    <span class="font-monospace" id="dd-pair-count">…</span></div>
-                <div id="dd-pairs" class="small" style="max-height:300px;overflow-y:auto;"></div>
-                <!-- #344: two owned records of the same book; the older (lower id) is kept -->
-                <div class="d-flex justify-content-between border-bottom py-1 mt-2">
-                    <span class="text-muted">Owned books with a second record</span>
-                    <span class="font-monospace" id="dd-owned-count">…</span></div>
-                <div id="dd-owned-pairs" class="small" style="max-height:300px;overflow-y:auto;"></div>
-                <div class="d-flex justify-content-between border-bottom py-1 mt-2">
-                    <span class="text-muted">Blank-title rows</span>
-                    <span class="font-monospace" id="dd-blank-count">…</span></div>
-                <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
-                    <button class="btn btn-sm btn-outline-danger" id="dd-purge" onclick="purgeBlankRows()" disabled>
-                        <i class="fas fa-trash me-1"></i>Delete blank rows</button>
-                    <span class="small text-muted" id="dd-status"></span>
-                </div>
-                <div class="form-text">Only blank rows that are not owned, have no import and no reading history
-                    are deleted. The database is backed up first.</div>
-            </div>
-        </div>
-
-        <!-- Libby auto-fulfill ready holds (#179) -->
-        <div class="card mb-4">
-            <div class="card-header d-flex align-items-center justify-content-between">
-                <h5 class="mb-0"><i class="fas fa-book-bookmark me-2"></i>Libby — auto-fulfill ready holds</h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted small mb-2">When one of your Libby <strong>holds</strong> becomes available,
-                    automatically borrow it, download the ebook, and import it — then <strong>return the loan</strong>
-                    to free the copy, but <em>only after the import is confirmed</em> (if it can't confirm, the loan is
-                    left in place so the book is never lost). Ebook holds only.</p>
-                <div class="form-check form-switch mb-2">
-                    <input class="form-check-input" type="checkbox" id="af-enabled" onchange="saveAutofulfill()">
-                    <label class="form-check-label" for="af-enabled">Enable auto-fulfill
-                        <span class="badge bg-secondary ms-1">off by default</span></label>
-                </div>
-                <div class="row g-2 align-items-end mt-1">
-                    <div class="col-auto"><label class="form-label small mb-0">Check every (minutes)</label>
-                        <input type="number" class="form-control form-control-sm" id="af-interval" min="5" max="1440" style="width:130px;"></div>
-                    <div class="col-auto"><label class="form-label small mb-0">Max borrows / run</label>
-                        <input type="number" class="form-control form-control-sm" id="af-max" min="1" max="10" style="width:120px;"></div>
-                    <div class="col-auto"><button class="btn btn-sm btn-outline-secondary" id="af-save" onclick="saveAutofulfill()">Save</button></div>
-                </div>
-                <div class="form-text">Respects your Libby loan limits by capping borrows per run. Newly-borrowed
-                    titles wait in a queue until their import is confirmed, then the loan is returned.</div>
-                <div class="d-flex justify-content-between border-top mt-2 py-1">
-                    <span class="text-muted">Awaiting import confirmation</span>
-                    <span class="font-monospace" id="af-pending">…</span></div>
-                <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
-                    <button class="btn btn-sm btn-outline-primary" id="af-run" onclick="runAutofulfill()">
-                        <i class="fas fa-play me-1"></i>Run now</button>
-                    <span class="small text-muted" id="af-status"></span>
-                </div>
-                <div class="small text-muted mt-2" id="af-log"></div>
-            </div>
-        </div>
-
-        <!-- Wishlist auto-acquire (#297) -->
-        <div class="card mb-4">
-            <div class="card-header d-flex align-items-center justify-content-between">
-                <h5 class="mb-0"><i class="fas fa-wand-magic-sparkles me-2"></i>Libby — wishlist auto-acquire</h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted small mb-2">Walks your Wishlist one book at a time. Per format it either
-                    <strong>borrows</strong> the book if a library has it available, <strong>places a hold</strong>
-                    (never past half of a card's hold limit), or <strong>records why not</strong> and backs off.
-                    Ebooks first; audiobooks only on cards that can be downloaded automatically. Title
-                    <em>and</em> author must match. Acts on your real Libby account, and needs auto-fulfill (above)
-                    on to confirm imports and return loans.</p>
-                <div class="form-check form-switch mb-2">
-                    <input class="form-check-input" type="checkbox" id="wa-enabled" onchange="saveWishlistAcquire()">
-                    <label class="form-check-label" for="wa-enabled">Enable wishlist auto-acquire
-                        <span class="badge bg-secondary ms-1">off by default</span></label>
-                </div>
-                <div class="row g-2 align-items-end mt-1">
-                    <div class="col-auto"><label class="form-label small mb-0">Run every (minutes)</label>
-                        <input type="number" class="form-control form-control-sm" id="wa-interval" min="1" max="1440" style="width:130px;"></div>
-                    <div class="col-auto"><label class="form-label small mb-0">Books tried per run</label>
-                        <input type="number" class="form-control form-control-sm" id="wa-tries" min="1" max="20" style="width:110px;"></div>
-                    <div class="col-auto"><button class="btn btn-sm btn-outline-secondary" id="wa-save" onclick="saveWishlistAcquire()">Save</button></div>
-                </div>
-                <div class="small mt-2" id="wa-warn"></div>
-                <div class="d-flex flex-wrap gap-1 border-top mt-2 pt-2" id="wa-counts"></div>
-                <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
-                    <button class="btn btn-sm btn-outline-primary" id="wa-run" onclick="runWishlistAcquire()" disabled>
-                        <i class="fas fa-play me-1"></i>Run one now</button>
-                    <span class="small text-muted" id="wa-status"></span>
-                </div>
-                <div class="table-responsive mt-2">
-                    <table class="table table-sm small mb-0">
-                        <thead><tr><th>Book</th><th>Format</th><th>Status</th><th>Reason</th><th>When</th></tr></thead>
-                        <tbody id="wa-recent"><tr><td colspan="5" class="text-muted">…</td></tr></tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-
-        <!-- Library card budget (#357) -->
-        <div class="card mb-4">
-            <div class="card-header d-flex align-items-center justify-content-between">
-                <h5 class="mb-0"><i class="fas fa-id-card me-2"></i>Libby — library card budget</h5>
-            </div>
-            <div class="card-body">
-                <p class="text-muted small mb-2">OverDrive rate-limits a card that borrows and returns too
-                    much too fast. Wishlist auto-acquire and hold auto-fulfill share these limits: each card
-                    gets a rolling per-day and per-week allowance, all cards share a per-day cap, borrows go to the
-                    <strong>least recently used</strong> card, and a card OverDrive refuses is parked for 7 days.
-                    Auto-fulfill also keeps a loan at least the minimum days before returning it.</p>
-                <div class="row g-2 align-items-end">
-                    <div class="col-auto"><label class="form-label small mb-0">Per card / day</label>
-                        <input type="number" class="form-control form-control-sm" id="cb-per-day" min="0" max="50" style="width:100px;"></div>
-                    <div class="col-auto"><label class="form-label small mb-0">Per card / 7 days</label>
-                        <input type="number" class="form-control form-control-sm" id="cb-per-week" min="0" max="200" style="width:110px;"></div>
-                    <div class="col-auto"><label class="form-label small mb-0">All cards / day</label>
-                        <input type="number" class="form-control form-control-sm" id="cb-global" min="0" max="500" style="width:110px;"></div>
-                    <div class="col-auto"><label class="form-label small mb-0">Minimum loan days</label>
-                        <input type="number" class="form-control form-control-sm" id="cb-min-loan" min="0" max="21" step="0.5" style="width:120px;"></div>
-                    <div class="col-auto"><button class="btn btn-sm btn-outline-secondary" id="cb-save" onclick="saveCardBudget()">Save</button></div>
-                    <div class="col-auto small text-muted" id="cb-status"></div>
-                </div>
-                <div class="table-responsive mt-2">
-                    <table class="table table-sm small mb-0">
-                        <thead><tr><th>Card</th><th>Library</th><th>Today</th><th>This week</th><th>Cooldown until</th><th></th></tr></thead>
-                        <tbody id="cb-cards"><tr><td colspan="6" class="text-muted">…</td></tr></tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-
-        <!-- Activity Log (#184) -->
-        <div class="card mb-4">
-            <div class="card-header d-flex align-items-center justify-content-between">
-                <h5 class="mb-0"><i class="fas fa-clipboard-list me-2"></i>Activity Log</h5>
-                <a href="logs" class="btn btn-sm btn-outline-primary">Open <i class="fas fa-arrow-right ms-1"></i></a>
-            </div>
-            <div class="card-body">
-                <p class="text-muted small mb-0">A timestamped, categorized record of headless activity —
-                    Libby borrows &amp; auto-fulfills, <code>.acsm</code> downloads, Calibre/Audiobookshelf imports,
-                    newly-imported dismissals, metadata scans (and what they fetched), cover upgrades, and deploys.</p>
-            </div>
-        </div>
-
-        <!-- About Card (folded in from the former standalone Ereader About page) -->
-        <div class="card mb-4">
-            <div class="card-header d-flex align-items-center justify-content-between">
-                <h5 class="mb-0">
-                    <i class="fas fa-info-circle me-2"></i>
-                    About
-                </h5>
-                <button class="btn btn-sm btn-outline-secondary" type="button"
-                        data-bs-toggle="collapse" data-bs-target="#about-body"
-                        aria-expanded="false" aria-controls="about-body">
-                    Details
+                <button type="button" class="btn btn-outline-danger" onclick="logout()">
+                    <i class="fas fa-sign-out-alt me-2"></i>Logout
                 </button>
             </div>
+        </div>
+    </section>
+
+    <section class="gs-pane" id="gs-about" aria-label="About">
+        <div class="gs-pane-head">
+            <button type="button" class="gs-back" onclick="gsBack()" aria-label="Back to Settings"><i class="fas fa-chevron-left"></i></button>
+            <h2>About</h2>
+        </div>
+        <!-- About Card (folded in from the former standalone Ereader About page) -->
+        <div class="card mb-4">
             <div class="card-body">
                 <div class="mb-3">
                     <div class="d-flex justify-content-between border-bottom py-1">
@@ -872,6 +989,9 @@
                     highlights, bookmarks, progress sync, and a reading-speed estimator.
                 </p>
 
+                <button class="btn btn-sm btn-outline-secondary mt-3" type="button"
+                        data-bs-toggle="collapse" data-bs-target="#about-body"
+                        aria-expanded="false" aria-controls="about-body">How reading speed is measured</button>
                 <div class="collapse mt-3" id="about-body">
                     <h6 class="text-muted text-uppercase mt-3">Reading Speed</h6>
                     <p>The metrics row at the bottom of the EPUB reader (WPM, average seconds per
@@ -886,8 +1006,8 @@
                     hidden, so background time isn't charged to the page.</p>
 
                     <p><strong>Stage 1 — absolute window (insert-time):</strong> any sample with
-                    <code>ms</code> outside the Minimum/Maximum seconds-per-page window configured
-                    above is dropped at the page turn and never enters the buffer. This catches
+                    <code>ms</code> outside the Minimum/Maximum seconds-per-page window set
+                    under Reader is dropped at the page turn and never enters the buffer. This catches
                     accidental swipes and phone-down time.</p>
 
                     <p><strong>Stage 2 — MAD-based outlier rejection (compute-time):</strong> at
@@ -922,29 +1042,12 @@ chapter remain = (chapterEnd − pageIndex) × avg</pre>
                 </div>
             </div>
         </div>
+    </section>
 
-        <!-- Account Card (clock + logout, moved out of the top navbar) -->
-        <div class="card mb-4">
-            <div class="card-header">
-                <h5 class="mb-0">
-                    <i class="fas fa-user-circle me-2"></i>
-                    Account
-                </h5>
-            </div>
-            <div class="card-body">
-                <div class="d-flex align-items-center justify-content-between mb-3">
-                    <span class="text-muted">Current time (Mountain Time)</span>
-                    <span id="header-clock" class="font-monospace" style="font-variant-numeric: tabular-nums;">
-                        <span id="header-clock-time">--:-- --</span> <span class="text-muted">MT</span>
-                    </span>
-                </div>
-                <button type="button" class="btn btn-outline-danger" onclick="logout()">
-                    <i class="fas fa-sign-out-alt me-2"></i>Logout
-                </button>
-            </div>
-        </div>
     </div>
 </div>
+</div>
+
 
 <!-- Music Manager modal (#32) -->
 <div class="modal fade" id="musicManagerModal" tabindex="-1">
@@ -1015,6 +1118,58 @@ chapter remain = (chapterEnd − pageIndex) × avg</pre>
 {% endblock %}
 
 {% block extra_scripts %}
+<script>
+// #444: section menu. The open section lives in the URL hash, so Back, reload and links work.
+(function () {
+    const root = document.getElementById('gs');
+    const wide = window.matchMedia('(min-width: 992px)');
+    let menuY = 0, fromMenu = false;
+    function show() {
+        const id = location.hash.slice(1);
+        const want = id && document.getElementById('gs-' + id);
+        const pane = want || (wide.matches ? document.getElementById('gs-speed') : null);
+        const wasOpen = root.classList.contains('open');
+        if (want && !wasOpen) menuY = window.scrollY;
+        root.classList.toggle('open', !!want);
+        root.querySelectorAll('.gs-pane').forEach(p => p.classList.toggle('on', p === pane));
+        root.querySelectorAll('.gs-row').forEach(r => r.classList.toggle('on', !!pane && 'gs-' + r.dataset.pane === pane.id));
+        if (!wide.matches) window.scrollTo({ top: want ? 0 : menuY, behavior: 'instant' });
+        if (!want) fromMenu = false;
+        gsSummaries();
+    }
+    root.querySelectorAll('.gs-row').forEach(r => r.addEventListener('click', () => { fromMenu = true; }));
+    window.gsBack = function () {
+        if (fromMenu) history.back();
+        else { history.replaceState(null, '', location.pathname + location.search); show(); }
+    };
+    window.addEventListener('hashchange', show);
+    wide.addEventListener('change', show);
+
+    // The grey line under each row shows the current value once its loader has run.
+    const $ = id => document.getElementById(id);
+    const put = (id, text) => { if (text) $('gs-sub-' + id).textContent = text; };
+    const loaded = {};
+    window.gsSummaries = function (done) {
+        if (done) loaded[done] = true;
+        if (loaded.wpd) put('speed', $('wpdModeAuto').checked ? 'Auto, from your history' : 'Manual');
+        if (loaded.goals) {
+            const on = [['trackEbook', 'Ebook'], ['trackPhysical', 'Physical'], ['trackAudio', 'Audio']].filter(x => $(x[0]).checked).map(x => x[1]);
+            put('goals', on.length ? 'Daily goals: ' + on.join(', ') : 'Daily goals off');
+        }
+        if (loaded.holds) put('holds', $('af-enabled').checked ? 'On' : 'Off');
+        if (loaded.wishlist) put('wishlist', $('wa-enabled').checked ? 'On' : 'Off');
+        if (loaded.cards && $('cb-per-day').value) put('cards', 'Up to ' + $('cb-per-day').value + ' a day per card');
+        const miss = $('mbf-candidates').textContent.trim();
+        if (loaded.metadata && /^[\d,]+$/.test(miss)) put('metadata', miss + ' books missing details');
+        put('appearance', { light: 'Light', dark: 'Dark', system: 'Matches your device' }[GRTheme.get()]);
+        const n = parseInt($('dd-banner-n').textContent, 10) || 0, b = $('gs-badge-duplicates');
+        b.textContent = n; b.classList.toggle('d-none', !n);
+    };
+    new MutationObserver(() => gsSummaries()).observe($('dd-banner-n'), { childList: true });
+    document.addEventListener('change', () => setTimeout(gsSummaries, 0));
+    show();
+})();
+</script>
 <script>
 // ---- Music Manager (#32) ---------------------------------------------------
 function _mmEsc(s) { return (s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -1139,16 +1294,16 @@ async function mmPick(relPath, filename) {
 
 // Load current settings on page load
 document.addEventListener('DOMContentLoaded', function() {
-    loadWpdMode();
+    loadWpdMode().then(() => gsSummaries('wpd'));
     loadReadingSpeeds();
-    loadFormatTracking();
+    loadFormatTracking().then(() => gsSummaries('goals'));
     loadChartPreferences();
     loadLeftHandedMode();
-    loadBackfillStatus();
+    loadBackfillStatus().then(() => gsSummaries('metadata'));
     loadDuplicateSummary();   // #363: cached count only; full list loads on demand
-    loadAutofulfill();
-    loadWishlistAcquire();
-    loadCardBudget();   // #357
+    loadAutofulfill().then(() => gsSummaries('holds'));
+    loadWishlistAcquire().then(() => gsSummaries('wishlist'));
+    loadCardBudget().then(() => gsSummaries('cards'));   // #357
     loadGenres();
 
     // Show/hide auto WPD section when radio changes
