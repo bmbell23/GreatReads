@@ -139,11 +139,12 @@ def wishlist_duplicates(
     """Wishlist books that duplicate an owned book + blank-title junk rows (#216)."""
     from ..database import SessionLocal
     from ..services.dedup_service import find_duplicates, find_blank
-    from ..services.dedup_service import set_count_cache
+    from ..services.dedup_service import data_fingerprint, set_count_cache
     work_db = SessionLocal()
     try:
+        fp = data_fingerprint(work_db)
         pairs = find_duplicates(work_db)
-        set_count_cache(len(pairs))   # #346: a fresh compute refreshes the nav-badge cache
+        set_count_cache(len(pairs), fp)   # #346: a fresh compute refreshes the nav-badge cache
         return {"pairs": pairs, "blank": find_blank(work_db)}
     finally:
         work_db.close()
@@ -155,10 +156,11 @@ def wishlist_duplicates(
 @router.get("/duplicates/count")
 def duplicates_count(
     request: Request,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     from ..services.dedup_service import cached_count
-    return cached_count()
+    return cached_count(db)
 
 
 class DismissRequest(BaseModel):
