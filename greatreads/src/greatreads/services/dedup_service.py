@@ -41,8 +41,21 @@ DISMISS_KEY = "dup_dismissed"
 # In-process cache of the duplicate count for the nav badge (#346). find_duplicates is heavy
 # (matcher + a read-only Calibre read), so the badge endpoint reads this instead; it is
 # invalidated on merge / dismiss / purge and otherwise expires after COUNT_TTL seconds.
+# #442: it also remembers a fingerprint of the rows it was computed from ("fp"), because
+# imports and edits change the answer too; a count for a different library is never served.
 COUNT_TTL = 600
-_count_cache: dict = {"n": None, "t": 0.0}
+_count_cache: dict = {"n": None, "t": 0.0, "fp": None}
+
+
+def data_fingerprint(db: Session) -> int:
+    """Cheap hash of everything in the DB that find_duplicates() depends on (#442)."""
+    books = db.query(Book.id, Book.title, Book.author_name_first, Book.author_name_second,
+                     Book.series, Book.series_number, Book.date_published,
+                     Book.universe).order_by(Book.id).all()
+    links = db.query(ExternalImport.book_id, ExternalImport.source,
+                     ExternalImport.external_id).order_by(ExternalImport.id).all()
+    return hash((tuple(map(tuple, books)), tuple(map(tuple, links)),
+                 frozenset(_owned_ids(db)), frozenset(get_dismissed(db))))
 
 
 def pair_key(a: int, b: int) -> str:
@@ -80,23 +93,13 @@ def dismiss_pair(db: Session, a: int, b: int) -> str:
 
 
 def invalidate_count_cache() -> None:
-    _count_cache["n"], _count_cache["t"] = None, 0.0
+    _count_cache.update(n=None, t=0.0, fp=None)
 
 
-def set_count_cache(n: int) -> None:
-    """Prime the cache from a fresh find_duplicates() result (#346)."""
-    _count_cache["n"], _count_cache["t"] = int(n), time.monotonic()
-
-
-def duplicate_count(db: Session) -> int:
-    """Cached count of reviewable pairs; computed (and cached) when cold/expired (#346).
-    This computes inline (~10s) -- request handlers must use cached_count() instead (#363)."""
-    n = _count_cache["n"]
-    if n is not None and time.monotonic() - _count_cache["t"] < COUNT_TTL:
-        return n
-    n = len(find_duplicates(db))
-    set_count_cache(n)
-    return n
+def set_count_cache(n: int, fp: int) -> None:
+    """Prime the cache from a fresh find_duplicates() result (#346). `fp` must be taken
+    BEFORE the compute, so a change that lands meanwhile makes the result stale (#442)."""
+    _count_cache.update(n=int(n), t=time.monotonic(), fp=fp)
 
 
 _refresh_lock = threading.Lock()
@@ -108,7 +111,8 @@ def _refresh_worker() -> None:
     from ..database import SessionLocal
     db = SessionLocal()   # fresh session owned by this thread (#363)
     try:
-        set_count_cache(len(find_duplicates(db)))
+        fp = data_fingerprint(db)
+        set_count_cache(len(find_duplicates(db)), fp)
     except Exception:
         logging.getLogger(__name__).exception("duplicate count refresh failed")
     finally:
@@ -117,12 +121,14 @@ def _refresh_worker() -> None:
             _refreshing = False
 
 
-def cached_count() -> dict:
-    """Never-blocking count for page loads (#363): returns the cached number (possibly stale,
-    or None when cold) and starts a single background refresh if it is cold/expired.
-    {"count": int|None, "computing": bool}"""
+def cached_count(db: Session) -> dict:
+    """Never-blocking count for page loads (#363): returns the cached number, or None when it
+    is cold or the library changed since (#442), and starts a single background refresh if it
+    is cold/changed/expired. {"count": int|None, "computing": bool}"""
     global _refreshing
     n = _count_cache["n"]
+    if n is not None and _count_cache["fp"] != data_fingerprint(db):
+        n = None
     fresh = n is not None and time.monotonic() - _count_cache["t"] < COUNT_TTL
     if not fresh:
         with _refresh_lock:
