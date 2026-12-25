@@ -13,13 +13,19 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png?v=8">
     <link rel="apple-touch-icon" href="/icon-192.png?v=8">
     <script>
-        // #422: apply the saved reading theme before first paint (no white flash).
-        (function () {
-            var t = 'light';
-            try { t = localStorage.getItem('ereader.theme') || 'light'; } catch (e) {}
-            if (t !== 'sepia' && t !== 'dark') t = 'light';
-            document.documentElement.setAttribute('data-reader-theme', t);
-        })();
+        // #422/#434: apply the reading theme before first paint (no white flash).
+        // A theme picked in the reader wins; otherwise follow the app theme.
+        function resolveReaderTheme() {
+            var own = null, app = null;
+            try {
+                own = localStorage.getItem('ereader.theme');
+                app = localStorage.getItem('gr.theme');
+            } catch (e) {}
+            if (own === 'light' || own === 'sepia' || own === 'dark') return own;
+            return (app === 'dark' || (app === 'system'
+                && window.matchMedia('(prefers-color-scheme: dark)').matches)) ? 'dark' : 'light';
+        }
+        document.documentElement.setAttribute('data-reader-theme', resolveReaderTheme());
     </script>
     <style>
         * {
@@ -1405,6 +1411,7 @@
             -webkit-tap-highlight-color: transparent;
         }
         .theme-btn + .theme-btn { margin-left: 6px; }
+        .theme-btn[data-theme="auto"]  { background: #6c757d; color: #fff; font: 600 12px sans-serif; }
         .theme-btn[data-theme="light"] { background: #ffffff; color: #212529; }
         .theme-btn[data-theme="sepia"] { background: #f4ecd8; color: #5b4636; }
         .theme-btn[data-theme="dark"]  { background: #000; color: #cfc8bc; }
@@ -1565,6 +1572,7 @@
         <div class="setting-group">
             <span class="setting-label">Theme</span>
             <div class="setting-controls">
+                <button class="theme-btn" data-theme="auto" title="Same as the app" onclick="setReaderTheme('auto')">Auto</button>
                 <button class="theme-btn" data-theme="light" title="Light" onclick="setReaderTheme('light')">Aa</button>
                 <button class="theme-btn" data-theme="sepia" title="Sepia" onclick="setReaderTheme('sepia')">Aa</button>
                 <button class="theme-btn" data-theme="dark"  title="Dark"  onclick="setReaderTheme('dark')">Aa</button>
@@ -5319,22 +5327,27 @@
         // ---------- Reading theme (#422) ----------------------------------------
         // Colours only (no re-pagination). Global like font/brightness; the <head>
         // script applies it before first paint, this keeps the picker in sync.
-        const THEME_KEY = 'ereader.theme';   // 'light' | 'sepia' | 'dark'
-        function currentReaderTheme() {
-            const t = document.documentElement.getAttribute('data-reader-theme');
-            return (t === 'sepia' || t === 'dark') ? t : 'light';
-        }
+        const THEME_KEY = 'ereader.theme';   // 'light' | 'sepia' | 'dark'; unset = follow the app (#434)
         function updateThemeButtons() {
-            const t = currentReaderTheme();
+            let own = null;
+            try { own = localStorage.getItem(THEME_KEY); } catch (e) {}
+            const t = ['light', 'sepia', 'dark'].includes(own) ? own : 'auto';
             document.querySelectorAll('.theme-btn').forEach(b =>
                 b.classList.toggle('active', b.dataset.theme === t));
         }
-        function setReaderTheme(value) {
-            if (!['light', 'sepia', 'dark'].includes(value)) return;
-            document.documentElement.setAttribute('data-reader-theme', value);
-            try { localStorage.setItem(THEME_KEY, value); } catch (e) {}
+        function applyReaderTheme() {
+            document.documentElement.setAttribute('data-reader-theme', resolveReaderTheme());
             updateThemeButtons();
         }
+        function setReaderTheme(value) {
+            if (!['auto', 'light', 'sepia', 'dark'].includes(value)) return;
+            try {
+                if (value === 'auto') localStorage.removeItem(THEME_KEY);
+                else localStorage.setItem(THEME_KEY, value);
+            } catch (e) {}
+            applyReaderTheme();
+        }
+        window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyReaderTheme);
 
         function updateFlip180Buttons() {
             const on  = document.getElementById('flip-on');

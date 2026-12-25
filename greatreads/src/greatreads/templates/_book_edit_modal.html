@@ -1,28 +1,28 @@
 {# Shared Edit Book modal (#110) — included on every page via base.html. Behavior
    in static/js/book_edit.js; page-specific refresh via window.bkeHooks. #}
 <style>
-    .bd-cover { aspect-ratio: 2/3; background: #e9ecef; border-radius: 6px; overflow: hidden;
+    .bd-cover { aspect-ratio: 2/3; background: var(--gr-fill-2); border-radius: 6px; overflow: hidden;
         display: flex; align-items: center; justify-content: center; }
     .bd-cover img { width: 100%; height: 100%; object-fit: cover; }
     .bke-cover-empty { display: flex; align-items: center; justify-content: center;
-        width: 100%; height: 100%; color: #adb5bd; font-size: .8rem; }
+        width: 100%; height: 100%; color: var(--gr-faint); font-size: .8rem; }
     /* Custom autocomplete (#107) — fixed on <body> so a scrollable modal can't clip it. */
-    .ac-menu { position: fixed; z-index: 2000; background: #fff; border: 1px solid #ced4da;
+    .ac-menu { position: fixed; z-index: 2000; background: var(--gr-surface); border: 1px solid var(--gr-line-3);
         border-radius: .35rem; max-height: 200px; overflow-y: auto; box-shadow: 0 6px 16px rgba(0,0,0,.15); }
     .ac-item { padding: .4rem .65rem; font-size: .85rem; cursor: pointer;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .ac-item:hover, .ac-item.ac-active { background: #e9f2ff; }
+    .ac-item:hover, .ac-item.ac-active { background: var(--gr-tint-blue); }
     /* Formats-owned toggles for the Add flow (#117) — mirrors library.html. */
     .bke-fmt-option { flex: 1; max-width: 110px; }
     .bke-fmt-btn { width: 100%; height: 72px; display: flex; flex-direction: column;
-        align-items: center; justify-content: center; border-width: 2px; background: #fff; transition: all .2s; }
+        align-items: center; justify-content: center; border-width: 2px; background: var(--gr-surface); transition: all .2s; }
     .bke-fmt-btn:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,.15); }
-    .bke-fmt-ebook { border-color: #0066CC; color: #0066CC; }
-    .bke-fmt-ebook i { color: #0066CC; }
+    .bke-fmt-ebook { border-color: #0066CC; color: var(--gr-blue-text); }
+    .bke-fmt-ebook i { color: var(--gr-blue-text); }
     .bke-fmt-audio { border-color: #FF6600; color: #FF6600; }
     .bke-fmt-audio i { color: #FF6600; }
-    .bke-fmt-physical { border-color: #6B4BA3; color: #6B4BA3; }
-    .bke-fmt-physical i { color: #6B4BA3; }
+    .bke-fmt-physical { border-color: #6B4BA3; color: var(--gr-purple-text); }
+    .bke-fmt-physical i { color: var(--gr-purple-text); }
     .btn-check:checked + .bke-fmt-ebook { background: #0066CC; border-color: #0066CC; color: #fff; }
     .btn-check:checked + .bke-fmt-ebook i { color: #fff; }
     .btn-check:checked + .bke-fmt-audio { background: #FF6600; border-color: #FF6600; color: #fff; }
@@ -171,22 +171,22 @@
 {# Compare window for "Request metadata" (#119). Field-by-field accept; every row
    defaults to "Keep current" (reject). Stacks over the Edit Book modal. #}
 <style>
-    .bke-meta-field { border: 1px solid #e9ecef; border-radius: 6px; padding: .6rem .75rem; }
+    .bke-meta-field { border: 1px solid var(--gr-line-2); border-radius: 6px; padding: .6rem .75rem; }
     .bke-meta-field .form-check { margin-bottom: .2rem; }
     .bke-meta-src { font-size: .7rem; font-weight: 600; padding: .1rem .4rem; border-radius: 999px;
-        background: #eef2ff; color: #4338ca; margin-left: .4rem; white-space: nowrap; }
-    .bke-meta-agree { background: #dcfce7; color: #166534; }
-    .bke-meta-cur { color: #6c757d; }
+        background: var(--gr-tint-blue); color: var(--gr-indigo-text); margin-left: .4rem; white-space: nowrap; }
+    .bke-meta-agree { background: var(--gr-tint-green); color: var(--gr-green-text); }
+    .bke-meta-cur { color: var(--gr-muted); }
     .bke-meta-thumb { width: 44px; height: 66px; object-fit: cover; border-radius: 4px;
-        vertical-align: middle; margin-left: .4rem; background: #e9ecef; }
+        vertical-align: middle; margin-left: .4rem; background: var(--gr-fill-2); }
     /* Big side-by-side cover picker (#130): Current + each candidate as large cards. */
     .bke-meta-covers { display: flex; flex-wrap: wrap; gap: .75rem; }
     .bke-cover-opt { display: flex; flex-direction: column; align-items: center; gap: .4rem;
         width: 150px; cursor: pointer; padding: .5rem; border: 2px solid transparent;
         border-radius: 8px; margin: 0; }
-    .bke-cover-opt:hover { background: #f8f9fa; }
-    .bke-cover-opt-sel { border-color: #0d6efd; background: #eef4ff; }
-    .bke-cover-opt-img { width: 100%; aspect-ratio: 2/3; background: #e9ecef; border-radius: 6px;
+    .bke-cover-opt:hover { background: var(--gr-soft); }
+    .bke-cover-opt-sel { border-color: #0d6efd; background: var(--gr-tint-blue); }
+    .bke-cover-opt-img { width: 100%; aspect-ratio: 2/3; background: var(--gr-fill-2); border-radius: 6px;
         overflow: hidden; display: flex; align-items: center; justify-content: center; }
     .bke-cover-opt-img img { width: 100%; height: 100%; object-fit: cover; }
     .bke-cover-opt-cap { font-size: .8rem; text-align: center; display: flex; flex-wrap: wrap;
@@ -194,17 +194,17 @@
     .bke-cover-opt input { align-self: center; }
     /* Genres multi-select (#158): checkbox chips, pre-checked = already on the book. */
     .bke-genre-opt { display: inline-flex; align-items: center; gap: .1rem; cursor: pointer;
-        padding: .2rem .55rem; border: 1px solid #e2e8f0; border-radius: 999px; margin: 0;
-        font-size: .85rem; background: #fff; }
-    .bke-genre-opt:hover { background: #f8f9fa; }
-    .bke-genre-opt-sel { border-color: #0d6efd; background: #eef4ff; }
+        padding: .2rem .55rem; border: 1px solid var(--gr-line); border-radius: 999px; margin: 0;
+        font-size: .85rem; background: var(--gr-surface); }
+    .bke-genre-opt:hover { background: var(--gr-soft); }
+    .bke-genre-opt-sel { border-color: #0d6efd; background: var(--gr-tint-blue); }
     .bke-genre-opt input { margin: 0; }
     /* Edit Book genre pills (#156). */
     .bke-genre-field { min-height: 31px; height: auto; cursor: text; }
     .bke-genre-entry { border: 0; outline: 0; flex: 1 1 90px; min-width: 90px; font-size: .8125rem; background: transparent; }
     .bke-genre-chip { display: inline-flex; align-items: center; gap: .25rem; font-size: .78rem;
-        background: #eef4ff; color: #0d4a9e; border: 1px solid #cfe0ff; border-radius: 999px; padding: .05rem .5rem; }
-    .bke-genre-chip button { border: 0; background: transparent; color: #0d4a9e; line-height: 1; padding: 0; cursor: pointer; font-size: .95rem; }
+        background: var(--gr-tint-blue); color: var(--gr-blue-text); border: 1px solid var(--gr-line-blue); border-radius: 999px; padding: .05rem .5rem; }
+    .bke-genre-chip button { border: 0; background: transparent; color: var(--gr-blue-text); line-height: 1; padding: 0; cursor: pointer; font-size: .95rem; }
 </style>
 <div class="modal fade" id="bkeMetaModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">

@@ -11,10 +11,112 @@
     --dark-color: #343a40;
 }
 
+/* Theme tokens (#434). Every neutral, tint and text colour in the app comes from
+   here; <html data-bs-theme="light|dark"> (set in base.html) picks the column, and
+   Bootstrap 5.3 switches its own components off the same attribute. Brand and
+   media-type fills (blue/orange/purple) are the same in both, so stay literal. */
+:root {
+    color-scheme: light;
+    --gr-page: #f8f9fa;
+    --gr-surface: #ffffff;
+    --gr-soft: #f8f9fa;
+    --gr-fill: #f1f3f5;
+    --gr-fill-2: #e9ecef;
+    --gr-fill-3: #dee2e6;
+    --gr-glass: rgba(255, 255, 255, .94);
+    --gr-halo: rgba(255, 255, 255, .95);
+    --gr-line: #dee2e6;
+    --gr-line-2: #e9ecef;
+    --gr-line-3: #ced4da;
+    --gr-line-blue: #cfe0ff;
+    --gr-title: #2c3e50;
+    --gr-ink: #212529;
+    --gr-ink-2: #333333;
+    --gr-ink-3: #495057;
+    --gr-ink-4: #666666;
+    --gr-muted: #6c757d;
+    --gr-muted-2: #888888;
+    --gr-faint: #adb5bd;
+    --gr-link: #0d6efd;
+    --gr-blue-text: #0066cc;
+    --gr-purple-text: #6b4ba3;
+    --gr-tint-blue: #eef4ff;
+    --gr-tint-yellow: #fff3cd;
+    --gr-tint-orange: #fff7ed;
+    --gr-tint-green: #dcfce7;
+    --gr-indigo-text: #4338ca;
+    --gr-green-text: #166534;
+    --gr-card-green: #f8fff8;
+    --gr-card-orange: #fffdf8;
+    --gr-card-blue: #f8fdff;
+    --gr-tint-purple: #f8f5ff;
+}
+[data-bs-theme="dark"] {
+    color-scheme: dark;
+    --gr-page: #000000;            /* true black, same as the reader (#429) */
+    --gr-surface: #121214;
+    --gr-soft: #18181b;
+    --gr-fill: #1f1f23;
+    --gr-fill-2: #29292e;
+    --gr-fill-3: #36363c;
+    --gr-glass: rgba(10, 10, 11, .94);
+    --gr-halo: rgba(0, 0, 0, .9);
+    --gr-line: #2e2e33;
+    --gr-line-2: #26262a;
+    --gr-line-3: #434349;
+    --gr-line-blue: #24406e;
+    --gr-title: #e6e3de;
+    --gr-ink: #e6e3de;
+    --gr-ink-2: #dad7d1;
+    --gr-ink-3: #c3c0ba;
+    --gr-ink-4: #aeaba6;
+    --gr-muted: #a09da0;
+    --gr-muted-2: #928f93;
+    --gr-faint: #7c797e;
+    --gr-link: #6ea8fe;
+    --gr-blue-text: #5aa9f5;
+    --gr-purple-text: #b497e7;
+    --gr-tint-blue: #101d33;
+    --gr-tint-yellow: #2e2608;
+    --gr-tint-orange: #2a1a0c;
+    --gr-tint-green: #0d2416;
+    --gr-indigo-text: #a5b4fc;
+    --gr-green-text: #6fd08c;
+    --gr-card-green: #0e1511;
+    --gr-card-orange: #17130e;
+    --gr-card-blue: #0f131a;
+    --gr-tint-purple: #1d1630;
+
+    --bs-body-bg: #000000;
+    --bs-body-color: var(--gr-ink);
+    --bs-border-color: var(--gr-line);
+    --bs-secondary-bg: var(--gr-fill-2);
+    --bs-tertiary-bg: var(--gr-fill);
+    --bs-secondary-color: var(--gr-muted);
+}
+/* Bootstrap paints these from the page colour or keeps them light in dark mode. */
+[data-bs-theme="dark"] .card { --bs-card-bg: var(--gr-surface); }
+[data-bs-theme="dark"] .modal { --bs-modal-bg: var(--gr-surface); }
+[data-bs-theme="dark"] .dropdown-menu { --bs-dropdown-bg: var(--gr-soft); }
+[data-bs-theme="dark"] .list-group { --bs-list-group-bg: var(--gr-surface); }
+[data-bs-theme="dark"] .bg-light,
+[data-bs-theme="dark"] .bg-white { background-color: var(--gr-fill) !important; }
+[data-bs-theme="dark"] .bg-light.text-dark { color: var(--gr-ink) !important; }
+[data-bs-theme="dark"] .table-light {
+    --bs-table-bg: var(--gr-fill); --bs-table-color: var(--gr-ink);
+    --bs-table-border-color: var(--gr-line);
+}
+[data-bs-theme="dark"] .btn-outline-secondary {
+    --bs-btn-color: var(--gr-ink-4); --bs-btn-border-color: var(--gr-line-3);
+}
+[data-bs-theme="dark"] .btn-outline-primary {
+    --bs-btn-color: var(--gr-link); --bs-btn-border-color: #2f5fa8;
+}
+
 /* Global Styles */
 html, body {
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    background-color: #f8f9fa;
+    background-color: var(--gr-page);
     /* `clip` (not `hidden`) prevents horizontal scroll WITHOUT creating a scroll
        container — `overflow-x: hidden` here was breaking the sticky top nav. */
     overflow-x: clip;
@@ -183,7 +285,7 @@ html, body {
     width: 26px;
     height: 3px;
     margin: 0 auto;
-    background: #fff;
+    background: var(--gr-surface);
     border-radius: 2px;
     transition: transform 0.3s ease, opacity 0.2s ease;
 }
@@ -357,14 +459,14 @@ html, body {
 .page-header-title {
     font-size: 2.25rem;
     font-weight: 700;
-    color: #2c3e50;
+    color: var(--gr-title);
     margin-bottom: 0.25rem;
     letter-spacing: -0.5px;
 }
 
 .page-header-subtitle {
     font-size: 1rem;
-    color: #6c757d;
+    color: var(--gr-muted);
     margin-bottom: 0;
     font-weight: 400;
 }
@@ -526,17 +628,17 @@ html, body {
 
 .reading-card.finished {
     border-left-color: var(--success-color);
-    background-color: #f8fff8;
+    background-color: var(--gr-card-green);
 }
 
 .reading-card.in-progress {
     border-left-color: var(--warning-color);
-    background-color: #fffdf8;
+    background-color: var(--gr-card-orange);
 }
 
 .reading-card.not-started {
     border-left-color: var(--info-color);
-    background-color: #f8fdff;
+    background-color: var(--gr-card-blue);
 }
 
 /* Drag and Drop */
@@ -555,7 +657,7 @@ html, body {
 
 .drag-handle {
     cursor: grab;
-    color: #6c757d;
+    color: var(--gr-muted);
 }
 
 .drag-handle:hover {
@@ -592,12 +694,12 @@ html, body {
 .book-cover {
     width: 120px;
     height: 180px;
-    background: linear-gradient(135deg, #e9ecef 0%, #dee2e6 100%);
+    background: linear-gradient(135deg, var(--gr-fill-2) 0%, var(--gr-fill-3) 100%);
     border-radius: 6px;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #6c757d;
+    color: var(--gr-muted);
     overflow: hidden;
     position: relative;
     flex-shrink: 0;
@@ -617,17 +719,17 @@ html, body {
 }
 
 .media-badge.ebook {
-    background-color: #EFF6FF;
-    color: #0066CC;
+    background-color: var(--gr-tint-blue);
+    color: var(--gr-blue-text);
 }
 
 .media-badge.physical {
-    background-color: #F8F5FF;
-    color: #6B4BA3;
+    background-color: var(--gr-tint-purple);
+    color: var(--gr-purple-text);
 }
 
 .media-badge.audio {
-    background-color: #FFF7ED;
+    background-color: var(--gr-tint-orange);
     color: #FF6600;
 }
 
@@ -809,12 +911,12 @@ html, body {
 .tbr-book-cover {
     width: 100px;
     height: 150px;
-    background: linear-gradient(135deg, #e9ecef 0%, #dee2e6 100%);
+    background: linear-gradient(135deg, var(--gr-fill-2) 0%, var(--gr-fill-3) 100%);
     border-radius: 6px;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #6c757d;
+    color: var(--gr-muted);
     overflow: hidden;
     position: relative;
     flex-shrink: 0;
@@ -849,7 +951,7 @@ html, body {
 .gba-mini-cover {
     position: relative;
     aspect-ratio: 2/3;
-    background: #e9ecef;
+    background: var(--gr-fill-2);
     border-radius: 5px;
     overflow: hidden;
     display: flex;
@@ -1000,14 +1102,14 @@ html, body {
     width: 100%; min-height: 96px;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     border-width: 2px; border-style: solid; border-radius: 12px;
-    background: #fff; transition: all 0.15s; cursor: pointer;
+    background: var(--gr-surface); transition: all 0.15s; cursor: pointer;
 }
 .open-type-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0,0,0,0.15); }
-.open-type-ebook  { border-color: #0066CC; color: #0066CC; }
+.open-type-ebook  { border-color: #0066CC; color: var(--gr-blue-text); }
 .open-type-audio  { border-color: #FF6600; color: #FF6600; }
 .open-type-ebook:hover  { background: #0066CC; color: #fff; }
 .open-type-audio:hover  { background: #FF6600; color: #fff; }
-.open-type-physical { border-color: #6B4BA3; color: #6B4BA3; }
+.open-type-physical { border-color: #6B4BA3; color: var(--gr-purple-text); }
 /* Informational card (physical location / progress) — looks like a format button
    but isn't clickable, so no hover lift/invert, and it lays out as a compact row. */
 .open-type-static {
@@ -1025,12 +1127,12 @@ html, body {
 /* Non-interactive tile (owned physical, not in progress): keep the tile look, drop the
    click affordance. */
 .open-type-plain { cursor: default; }
-.open-type-plain:hover { transform: none; box-shadow: none; background: #fff; }
+.open-type-plain:hover { transform: none; box-shadow: none; background: var(--gr-surface); }
 /* Book cover shown top-left in the details popup (#120) — large so it reads as the
    focus, with the format tiles stacked to its right. */
 .gba-detail-cover {
     width: 150px; aspect-ratio: 2/3; border-radius: 6px; overflow: hidden;
-    background: #e9ecef; display: flex; align-items: center; justify-content: center;
+    background: var(--gr-fill-2); display: flex; align-items: center; justify-content: center;
     box-shadow: 0 2px 8px rgba(0, 0, 0, .15);
 }
 .gba-detail-cover img { width: 100%; height: 100%; object-fit: cover; }
@@ -1042,14 +1144,14 @@ html, body {
 
 /* Book-detail rows in the cover popup */
 .open-details { font-size: 0.85rem; }
-.open-details > div { padding: 3px 0; border-bottom: 1px solid #f0f0f0; }
+.open-details > div { padding: 3px 0; border-bottom: 1px solid var(--gr-line-2); }
 .open-details > div:last-child { border-bottom: none; }
 
 /* Extra-info block (progress / planned) in the cover popup */
 .open-extra { padding: 2px 0; }
-.open-extra-label { font-size: 0.8rem; font-weight: 600; color: #495057; margin-bottom: 4px; }
+.open-extra-label { font-size: 0.8rem; font-weight: 600; color: var(--gr-ink-3); margin-bottom: 4px; }
 .open-progress {
-    position: relative; height: 22px; background: #e9ecef;
+    position: relative; height: 22px; background: var(--gr-fill-2);
     border-radius: 4px; overflow: hidden;
 }
 .open-progress-fill {
@@ -1058,7 +1160,7 @@ html, body {
 }
 .open-progress-text {
     position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-    font-size: 0.72rem; font-weight: 600; color: #212529;
+    font-size: 0.72rem; font-weight: 600; color: var(--gr-ink);
     background: rgba(255, 255, 255, 0.85); padding: 1px 6px; border-radius: 2px;
     white-space: nowrap;
 }
@@ -1321,7 +1423,7 @@ html, body {
 /* Library card styling for consistent heights */
 .library-card {
     transition: transform 0.2s ease, box-shadow 0.2s ease;
-    border: 1px solid #e9ecef;
+    border: 1px solid var(--gr-line-2);
     height: 100%; /* Ensure consistent card heights */
 }
 
@@ -1437,23 +1539,23 @@ html, body {
 .lib-search-clear {
     position: absolute; top: 50%; right: 5px; transform: translateY(-50%);
     width: 30px; height: 30px; border: none; background: transparent;
-    color: #adb5bd; cursor: pointer; border-radius: 50%;
+    color: var(--gr-faint); cursor: pointer; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
 }
-.lib-search-clear:hover { color: #6c757d; background: #f1f3f5; }
+.lib-search-clear:hover { color: var(--gr-muted); background: var(--gr-fill); }
 
 /* Shared filter pills (rounded, separated) — was duplicated per page; now global. */
 .stat-chips { gap: 6px; row-gap: 6px; }
 .stat-chip {
     display: inline-flex; align-items: center; gap: 5px;
     padding: 3px 9px; border-radius: 999px;
-    background: #f1f3f5; cursor: pointer; user-select: none;
+    background: var(--gr-fill); cursor: pointer; user-select: none;
     border: 2px solid transparent; transition: all 0.12s; line-height: 1;
 }
 .stat-chip i { font-size: 0.9rem; }
 .stat-chip strong, .stat-chip span { font-size: 0.85rem; font-weight: 600; }
-.stat-chip:hover { background: #e9ecef; }
-.stat-chip.active { border-color: currentColor; background: #fff; }
+.stat-chip:hover { background: var(--gr-fill-2); }
+.stat-chip.active { border-color: currentColor; background: var(--gr-surface); }
 @media (max-width: 575.98px) {
     .stat-chips { gap: 4px; }
     .stat-chip { padding: 3px 6px; gap: 3px; }

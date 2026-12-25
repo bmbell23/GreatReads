@@ -1273,18 +1273,18 @@ function openNoteEditor(initial, onSave) {
     const ov = document.createElement('div');
     ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:11000;display:flex;align-items:center;justify-content:center;padding:24px;';
     const card = document.createElement('div');
-    card.style.cssText = 'background:#fff;border-radius:14px;width:100%;max-width:420px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,0.35);';
-    card.innerHTML = '<div style="font-size:16px;font-weight:600;color:#212529;margin-bottom:10px;">Bookmark note</div>';
+    card.style.cssText = 'background:var(--surface);border-radius:14px;width:100%;max-width:420px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,0.35);';
+    card.innerHTML = '<div style="font-size:16px;font-weight:600;color:var(--text);margin-bottom:10px;">Bookmark note</div>';
     const ta = document.createElement('textarea');
     ta.value = initial || '';
     ta.placeholder = 'Add a description…';
-    ta.style.cssText = 'width:100%;min-height:96px;border:1px solid #ced4da;border-radius:8px;padding:10px;font-size:15px;line-height:1.4;color:#212529;resize:vertical;box-sizing:border-box;';
+    ta.style.cssText = 'width:100%;min-height:96px;border:1px solid var(--border);border-radius:8px;padding:10px;font-size:15px;line-height:1.4;background:var(--surface);color:var(--text);resize:vertical;box-sizing:border-box;';
     card.appendChild(ta);
     const btns = document.createElement('div');
     btns.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:14px;';
     const cancel = document.createElement('button');
     cancel.textContent = 'Cancel';
-    cancel.style.cssText = 'background:#f1f3f5;color:#495057;border:1px solid #e9ecef;padding:9px 16px;border-radius:8px;font-size:15px;cursor:pointer;';
+    cancel.style.cssText = 'background:var(--border);color:var(--text);border:1px solid var(--border);padding:9px 16px;border-radius:8px;font-size:15px;cursor:pointer;';
     const save = document.createElement('button');
     save.textContent = 'Save';
     save.style.cssText = 'background:#FF6600;color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:15px;cursor:pointer;';
@@ -1328,7 +1328,7 @@ async function renderBookmarks() {
     const ICON_AUDIO = '<svg width="13" height="13" viewBox="0 0 11 11" xmlns="http://www.w3.org/2000/svg"><rect width="11" height="11" rx="2" fill="#FF6600"/><path d="M1.8 7 A3.7 4.5 0 0 1 9.2 7" stroke="white" stroke-width="1.3" fill="none" stroke-linecap="round"/><rect x="1.2" y="6.5" width="1.5" height="3" rx="0.5" fill="white"/><rect x="8.3" y="6.5" width="1.5" height="3" rx="0.5" fill="white"/></svg>';
     // Manual bookmarks: neutral dark icon. Auto-saved: brand-purple tint.
     // (Light surface now — black glyph reads directly; no invert.)
-    const BM_ICON_MANUAL = '<img src="assets/bookmark.png" style="width:13px;height:13px;opacity:0.7;vertical-align:middle;margin-right:5px;" aria-hidden="true">';
+    const BM_ICON_MANUAL = '<img src="assets/bookmark.png" class="bm-ico" style="width:13px;height:13px;opacity:0.7;vertical-align:middle;margin-right:5px;" aria-hidden="true">';
     const BM_ICON_AUTO   = '<img src="assets/bookmark.png" style="width:13px;height:13px;filter:invert(28%) sepia(83%) saturate(1700%) hue-rotate(258deg) brightness(90%);vertical-align:middle;margin-right:5px;" aria-hidden="true">';
 
     // #262: split into Manual + Automatic sections (mirrors the ebook reader), each

@@ -959,12 +959,12 @@ async function grInjectAuthorReads(author) {
     const base = window.APP_BASE_PATH || '';
     const rows = d.books.map(b => {
         const cover = b.has_cover
-            ? `<img src="${base}/static/covers/${b.id}.jpg?v=${b.cover_version || 0}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"><i class="fas fa-book" style="display:none;color:#adb5bd;"></i>`
-            : `<i class="fas fa-book" style="color:#adb5bd;"></i>`;
+            ? `<img src="${base}/static/covers/${b.id}.jpg?v=${b.cover_version || 0}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"><i class="fas fa-book" style="display:none;color:var(--gr-faint);"></i>`
+            : `<i class="fas fa-book" style="color:var(--gr-faint);"></i>`;
         const sub = b.series ? `<div class="text-muted text-truncate" style="font-size:.7rem;">${grEsc(b.series)}${b.series_number != null ? ' #' + b.series_number : ''}</div>` : '';
         // Click a read book to open its details in the same popup (#120 Phase 2).
         return `<div class="col-6 col-md-4"><div class="d-flex align-items-center gap-2 mb-1 gba-clickable" onclick="GreatReads.openBookById(${b.id})">
-            <div style="width:30px;height:45px;flex:0 0 30px;background:#e9ecef;border-radius:3px;overflow:hidden;display:flex;align-items:center;justify-content:center;">${cover}</div>
+            <div style="width:30px;height:45px;flex:0 0 30px;background:var(--gr-fill-2);border-radius:3px;overflow:hidden;display:flex;align-items:center;justify-content:center;">${cover}</div>
             <div class="small" style="min-width:0;"><div class="text-truncate">${grEsc(b.title)}</div>${sub}</div></div></div>`;
     }).join('');
     el.innerHTML = `<div class="text-muted small mb-2">You've read ${d.books.length} by ${grEsc(author)}:</div><div class="row g-1">${rows}</div>`;

@@ -9,6 +9,21 @@
     <meta http-equiv="Expires" content="0">
     <title>GreatReads — Player</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png?v=8">
+    <script>
+        // #434: follow the app theme (Settings, Appearance) before first paint.
+        (function () {
+            var mq = window.matchMedia('(prefers-color-scheme: dark)');
+            function apply() {
+                var t = null;
+                try { t = localStorage.getItem('gr.theme'); } catch (e) {}
+                document.documentElement.setAttribute('data-theme',
+                    t === 'dark' || (t === 'system' && mq.matches) ? 'dark' : 'light');
+            }
+            if (mq.addEventListener) mq.addEventListener('change', apply);
+            window.addEventListener('storage', function (e) { if (e.key === 'gr.theme') apply(); });
+            apply();
+        })();
+    </script>
     <style>
         /* Bi-pride / brand palette — blue → purple → pink, sampled from the
            GreatReads wordmark so the player matches the rest of the app.
@@ -24,6 +39,16 @@
             --text: #212529;
             --muted: #6c757d;
             --border: #e9ecef;
+        }
+        /* #434: app Dark, true black like the reader. */
+        html[data-theme="dark"] {
+            color-scheme: dark;
+            --bg: #000000;
+            --surface: #18181b;
+            --track: #36363c;
+            --text: #e6e3de;
+            --muted: #a09da0;
+            --border: #2e2e33;
         }
         * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
         /* No blue tap-flash / focus box on the player's buttons (#247). */
@@ -137,6 +162,9 @@
         /* PNG icons for search / bookmark — brightness(0) forces the glyph dark
            regardless of the source PNG's colour, so they read on the light bar. */
         .icon-png { width: 24px; height: 24px; display: block; filter: brightness(0); opacity: 0.72; }
+        html[data-theme="dark"] .icon-png,
+        html[data-theme="dark"] .bm-ico { filter: brightness(0) invert(1); }
+        html[data-theme="dark"] .bm-add-plus { text-shadow: none; }
         /* #248: sync icon via CSS mask so it can be recoloured. Yellow-orange when
            we're BELOW the credit high-water-mark (not earning credit). */
         #sync-btn .sync-ico { width: 24px; height: 24px; display: block; opacity: 0.72;
