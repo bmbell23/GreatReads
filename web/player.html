@@ -83,7 +83,11 @@
            previously-wasted space above it, rather than the growth being split evenly
            above and below by centering (#272). */
         .stage { flex: 1; display: flex; flex-direction: column; align-items: center;
-            justify-content: flex-start; padding: 8px 24px 4px; gap: 16px; min-height: 0;
+            justify-content: flex-start; padding: 8px 24px var(--stage-bottom); gap: 16px; min-height: 0;
+            /* #456: the app draws under Android's navigation bar, and not every WebView
+               reports that bar as a safe-area inset. Keep the controls 52px clear of
+               the bottom edge either way (body already pads by the inset). */
+            --stage-bottom: max(4px, calc(52px - env(safe-area-inset-bottom, 0px)));
             /* #408: never clip the controls. If a viewport/browser still can't fit
                the stack, the stage scrolls instead (ROG Ally: couldn't reach them). */
             overflow-y: auto; overflow-x: hidden; }
@@ -99,21 +103,26 @@
            Bumped up (#272) to reclaim the wasted vertical space above the cover; the
            tuned landscape/foldable cases below keep their own smaller heights. Paired
            with the stage now top-anchoring (justify-content:flex-start) so the extra
-           height is spent growing UP into that space. Default flex-shrink is kept as a
-           safety so a short viewport shrinks the cover to fit rather than clipping the
-           controls. */
-        .cover {
+           height is spent growing UP into that space.
+           #456: that height is a maximum. The cover is the ONLY thing in the stack
+           that shrinks, so the controls always stay on screen. It needs an explicit
+           min-height: an image's automatic minimum is its full height, which stopped
+           it shrinking at all. Under 96px the stage scrolls instead (#408). */
+        .cover { flex: 0 1 auto; min-height: 96px;
             height: min(56vh, 480px); width: auto; aspect-ratio: 2/3; max-width: 82vw;
             border-radius: 16px;
             object-fit: cover; box-shadow: 0 12px 40px rgba(134,64,192,0.20),
                 0 0 0 1px rgba(0,0,0,0.06);
             background: var(--brand-grad);
         }
+        .meta, .bars, .controls { flex-shrink: 0; }
         .meta { text-align: center; max-width: 92%; }
         /* Stacked order under the cover: author, title, chapter (#281). */
         .meta .author { font-size: 14px; color: var(--muted);
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 92vw; }
-        .meta .title { font-size: 20px; font-weight: 700; line-height: 1.3; margin-top: 2px; }
+        .meta .title { font-size: 20px; font-weight: 700; line-height: 1.3; margin-top: 2px;
+            /* #456: a very long title stops at two lines, so it can't crowd out the cover. */
+            display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
         .chapter { font-size: 13px; color: var(--brand-pink); margin-top: 6px; min-height: 18px;
             font-weight: 600;
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 90vw; }
@@ -159,6 +168,11 @@
            .controls spans the bar width, so right:0 reaches the far right edge. */
         #bm-add { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
         .controls .icon-btn { font-size: 26px; position: relative; }
+        /* #456: on phone widths, use the side padding and tighter gaps so speed and
+           bookmark don't sit on top of previous / next chapter. */
+        @media (max-width: 430px) {
+            .controls { width: calc(100% + 32px); margin-left: -16px; margin-right: -16px; gap: 6px; }
+        }
         /* PNG icons for search / bookmark — brightness(0) forces the glyph dark
            regardless of the source PNG's colour, so they read on the light bar. */
         .icon-png { width: 24px; height: 24px; display: block; filter: brightness(0); opacity: 0.72; }
@@ -334,6 +348,15 @@
             }
         }
 
+        /* #456: a phone on its side is short enough that the usual gaps push the
+           play button off the bottom. */
+        @media (orientation: landscape) and (max-height: 400px) {
+            .top-bar { padding: 4px 14px; }
+            .stage { padding: 2px 28px; }
+            .stage-main { gap: 6px; }
+            .cover { max-height: 100%; }
+        }
+
         /* ---- Foldable held upright (near-square portrait, #60) ----
            A foldable unfolded in portrait is ~1:1, so the full portrait stack
            (cover + meta + two bars + controls) is roughly the entire viewport
@@ -342,7 +365,7 @@
            it fits. Gated on the near-square aspect ratio: min 5/6 (0.83)
            excludes tall phones (~0.46) and 3:4 tablets (0.75). */
         @media (orientation: portrait) and (min-aspect-ratio: 5/6) {
-            .stage { gap: 10px; padding: 6px 24px; }
+            .stage { gap: 10px; padding: 6px 24px var(--stage-bottom); }
             /* Height-driven so the near-square foldable keeps an EXACT 2:3 (the old
                width + max-height clamp produced ~2.5:3). (#226)
                #272: match the standard-phone cover instead of the old small cap — an
