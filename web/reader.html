@@ -655,6 +655,9 @@
         }
         .setting-controls {
             flex: 1;
+            /* #450: without this a <select> holds the row open at the width of
+               its longest option (a track name) and the panel scrolls sideways. */
+            min-width: 0;
             display: flex;
             gap: 6px;
             align-items: center;
@@ -690,6 +693,9 @@
             flex: 1;
             min-width: 0;
         }
+        /* #450: track search sits above the picker, each a full row wide. */
+        #ambient-track-search,
+        #ambient-track-select { flex: 1 1 100%; }
         .add-font-btn {
             background: #fff;
             color: #495057;
@@ -1564,7 +1570,7 @@
             <div class="setting-controls">
                 <input type="search" class="font-select" id="ambient-track-search" placeholder="Search tracks"
                        autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"
-                       oninput="_ambFilter(this.value)" style="margin-bottom:6px;">
+                       oninput="_ambFilter(this.value)">
                 <select class="font-select" id="ambient-track-select" onchange="setAmbientTrack(this.value)"></select>
             </div>
         </div>
