@@ -144,6 +144,25 @@
         /* #437: with the status bar showing (HomeForge), keep pop-up titles and
            their close X below it so they stay tappable. */
         html.gr-android .modal-dialog { margin-top: calc(var(--gr-top) + .5rem); }
+        /* #448: a full-screen pop-up is already 100% tall, so a margin makes the whole
+           thing scroll up under the clock. Its header pads itself instead, and its
+           buttons clear the gesture bar. */
+        html.gr-android .modal-dialog.modal-fullscreen { margin-top: 0; }
+        html.gr-android .modal-dialog.modal-fullscreen .modal-header { padding-top: calc(var(--gr-top) + 1rem); }
+        html.gr-android .modal-dialog.modal-fullscreen .modal-footer { padding-bottom: calc(var(--gr-inset-bottom, env(safe-area-inset-bottom, 0px)) + .75rem); }
+        html.gr-android .modal-dialog.reorder-modal-fullheight { margin-top: 0; }
+        html.gr-android .modal-dialog.reorder-modal-fullheight .modal-header { padding-top: calc(var(--gr-top) + 1rem); }
+        html.gr-android .modal-dialog.reorder-modal-fullheight .modal-footer { padding-bottom: calc(var(--gr-inset-bottom, env(safe-area-inset-bottom, 0px)) + .75rem); }
+        @media (max-width: 575.98px) {
+            html.gr-android .modal-dialog.modal-fullscreen-sm-down { margin-top: 0; }
+            html.gr-android .modal-dialog.modal-fullscreen-sm-down .modal-header { padding-top: calc(var(--gr-top) + 1rem); }
+            html.gr-android .modal-dialog.modal-fullscreen-sm-down .modal-footer { padding-bottom: calc(var(--gr-inset-bottom, env(safe-area-inset-bottom, 0px)) + .75rem); }
+        }
+        @media (max-width: 991.98px) {
+            html.gr-android .modal-dialog.modal-fullscreen-lg-down { margin-top: 0; }
+            html.gr-android .modal-dialog.modal-fullscreen-lg-down .modal-header { padding-top: calc(var(--gr-top) + 1rem); }
+            html.gr-android .modal-dialog.modal-fullscreen-lg-down .modal-footer { padding-bottom: calc(var(--gr-inset-bottom, env(safe-area-inset-bottom, 0px)) + .75rem); }
+        }
     </style>
 
     {% block extra_head %}{% endblock %}
