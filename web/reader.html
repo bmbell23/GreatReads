@@ -796,8 +796,8 @@
         /* STATUS_BAR_HEIGHT: kept in sync with .status-bar height + epub-content
            padding-top in JS. Don't change one without the others. */
         /* Top transparent status/toolbar.
-           Pins clock left, build stamp right, brand centered.
-           Matches index.html exactly for consistent branding. */
+           Pins clock left, build stamp right. The centre stays empty: that's
+           where a phone's camera sits (#451). */
         .status-bar {
             position: fixed;
             top: 0;
@@ -807,7 +807,6 @@
             z-index: 9600;  /* above page content, below all overlays (10000+) — #115 */
             display: flex;
             align-items: center;
-            justify-content: center;   /* brand is centred */
             padding: 0 44px;           /* inset from curved-screen edges */
             font-size: 12px;
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -815,7 +814,7 @@
             background: transparent;
             pointer-events: none;
             letter-spacing: 0.3px;
-            /* Chrome text (clock, brand, build stamp) must never be swept into
+            /* Chrome text (clock, build stamp) must never be swept into
                a text selection started in the reading content. */
             -webkit-user-select: none;
             user-select: none;
@@ -879,17 +878,6 @@
             filter: drop-shadow(0 1px 2px rgba(0,0,0,0.25));
         }
         #bookmark-corner:active { opacity: 0.75; }
-        .brand {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            font-weight: 700;
-            font-size: 13px;
-            letter-spacing: 0.4px;
-            background: linear-gradient(90deg, #4067EF 0%, #8640C0 50%, #C940B0 100%);
-            -webkit-background-clip: text;
-            background-clip: text;
-            color: transparent;
-            -webkit-text-fill-color: transparent;
-        }
         /* Notched font-size slider with visible tick marks */
         .font-slider {
             -webkit-appearance: none;
@@ -1478,7 +1466,6 @@
 
     <div class="status-bar">
         <span id="status-clock"></span>
-        <span class="brand">GreatReads</span>
         <span id="build-stamp"></span>
     </div>
 
