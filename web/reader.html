@@ -555,7 +555,8 @@
             -webkit-tap-highlight-color: transparent;
         }
         #roll-bar svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-        #roll-speed { min-width: 72px; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; }
+        #roll-bar #roll-speed { width: 84px; flex-direction: column; font: inherit; font-size: 14px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+        #roll-pace { font-size: 11px; opacity: .75; }
         html[data-reader-theme="dark"] #roll-bar { background: #3a3631; }
         /* In-book search overlay rows. */
         .search-section {
@@ -1459,7 +1460,7 @@
     <div id="roll-bar" role="toolbar" aria-label="Auto-scroll">
         <button onclick="toggleRoll()" aria-label="Play or pause auto-scroll"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="roll-icon" d="M8 5l11 7-11 7z"/></svg></button>
         <button onclick="changeRollSpeed(-1)" aria-label="Slower"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
-        <span id="roll-speed"></span>
+        <button id="roll-speed" onclick="followPace()" aria-label="Use my reading pace"><span id="roll-wpm"></span><span id="roll-pace"></span></button>
         <button onclick="changeRollSpeed(1)" aria-label="Faster"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
     </div>
 
@@ -3575,14 +3576,21 @@
         let _rollTouchAt = 0;
         let _rollWpm = null, _rollBarTimer = null, _rollWords = 0;
 
-        function _rollSpeed() {
-            if (_rollWpm == null) {
-                let v = NaN;
-                try { v = parseInt(localStorage.getItem(ROLL_WPM_KEY), 10); } catch (e) {}
-                if (!Number.isFinite(v)) v = Math.round((_avgWPM() || 250) / ROLL_STEP) * ROLL_STEP;
-                _rollWpm = Math.max(ROLL_MIN, Math.min(ROLL_MAX, v));
-            }
-            return _rollWpm;
+        const _rollClamp = v => Math.max(ROLL_MIN, Math.min(ROLL_MAX, v));
+        // The reader's measured pace, to the nearest step.
+        function _rollPace() { return _rollClamp(Math.round((_avgWPM() || 250) / ROLL_STEP) * ROLL_STEP); }
+        // A speed picked by hand sticks; otherwise each start uses the measured pace.
+        function _rollPicked() {
+            let v = NaN;
+            try { v = parseInt(localStorage.getItem(ROLL_WPM_KEY), 10); } catch (e) {}
+            return Number.isFinite(v) ? _rollClamp(v) : null;
+        }
+        function _rollSpeed() { return _rollWpm ?? (_rollWpm = _rollPicked() ?? _rollPace()); }
+        function followPace() {
+            _rollTouchAt = performance.now();
+            try { localStorage.removeItem(ROLL_WPM_KEY); } catch (e) {}
+            _rollWpm = _rollPace();
+            _showRollBar(_roll ? 1500 : 4000);
         }
         function _rollPxPerMs() {
             // Unknown word count: count this book's text once.
@@ -3594,7 +3602,9 @@
             const bar = document.getElementById('roll-bar');
             clearTimeout(_rollBarTimer);
             if (!bar || !scrollMode) { bar?.classList.remove('show'); return; }
-            document.getElementById('roll-speed').textContent = _rollSpeed() + ' wpm';
+            const pace = _rollPace();
+            document.getElementById('roll-wpm').textContent = _rollSpeed() + ' wpm';
+            document.getElementById('roll-pace').textContent = !_avgWPM() ? '' : _rollSpeed() === pace ? 'your pace' : 'yours: ' + pace;
             document.getElementById('roll-icon').setAttribute('d', _roll ? 'M8 5v14M16 5v14' : 'M8 5l11 7-11 7z');
             bar.classList.add('show');
             _rollBarTimer = setTimeout(() => bar.classList.remove('show'), ms);
@@ -3608,6 +3618,7 @@
             _userNavigated = true;
             _rollHeld = false;
             _rollTouchAt = performance.now();
+            _rollWpm = _rollPicked() ?? _rollPace();
             const roll = _roll = { pos: _scrollEl().scrollTop, last: 0, raf: 0, shift: 0, n: 0 };
             _showRollBar(1200);
             roll.raf = requestAnimationFrame(t => _rollFrame(roll, t));
@@ -3650,7 +3661,7 @@
         }
         function changeRollSpeed(dir) {
             _rollTouchAt = performance.now();
-            _rollWpm = Math.max(ROLL_MIN, Math.min(ROLL_MAX, _rollSpeed() + dir * ROLL_STEP));
+            _rollWpm = _rollClamp(_rollSpeed() + dir * ROLL_STEP);
             try { localStorage.setItem(ROLL_WPM_KEY, String(_rollWpm)); } catch (e) {}
             _showRollBar(_roll ? 1500 : 4000);
         }
