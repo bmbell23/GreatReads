@@ -1607,8 +1607,7 @@
             </div>
         </div>
 
-        <!-- Hidden until highlighting works in scroll mode (#458); see scrollOffered. -->
-        <div class="setting-group" id="reading-mode-group" style="display:none">
+        <div class="setting-group" id="reading-mode-group">
             <span class="setting-label">Reading mode</span>
             <div class="setting-controls">
                 <div class="pill-toggle">
@@ -2201,20 +2200,10 @@
         // Scroll mode (#459): the book as one long column, scrolled by hand. A "page" is
         // then a virtual one, a screenful derived from the scroll position, so progress,
         // time left, word credit and sync keep running on currentEpubPage/totalPages.
-        // The setting stays hidden until highlighting supports it (#458): opening the
-        // reader once with ?scroll=1 offers it on this device, ?scroll=0 withdraws it.
-        const SCROLL_OFFER_KEY = 'ereader.scrollOffered';
-        const SCROLL_MODE_KEY  = 'ereader.scrollMode';     // '1' | '0'
-        const scrollOffered = (() => {
-            try {
-                const q = new URLSearchParams(location.search).get('scroll');
-                if (q === '1' || q === '0') localStorage.setItem(SCROLL_OFFER_KEY, q);
-                return localStorage.getItem(SCROLL_OFFER_KEY) === '1';
-            } catch (e) { return false; }
-        })();
+        const SCROLL_MODE_KEY = 'ereader.scrollMode';     // '1' | '0'
         let scrollMode = (() => {
             try {
-                return scrollOffered && format.toLowerCase() === 'epub'
+                return format.toLowerCase() === 'epub'
                     && localStorage.getItem(SCROLL_MODE_KEY) === '1';
             } catch (e) { return false; }
         })();
@@ -3482,6 +3471,26 @@
             _scrollObserver.observe(content);
         }
 
+        // The highlight popup and handles sit at fixed screen spots, so move them with the
+        // text they belong to, and put them away once it has left the screen (#461).
+        function _followHighlightUI() {
+            const popup = document.getElementById('hl-popup');
+            if (!popup || getComputedStyle(popup).display === 'none') return;
+            if (_draggingHandle) { popup.style.display = 'none'; return; }   // saving re-shows it
+            let rect = null;
+            if (_activeHLId) rect = getHighlightRect(_activeHLId);
+            else {
+                const range = getEpubSelectionRange();       // lookup popup
+                if (range) rect = range.getBoundingClientRect();
+            }
+            if (!rect || rect.bottom < SCROLL_TOP || rect.top > SCROLL_TOP + _scrollViewH) { hideHLPopup(); return; }
+            _placePopup(rect);
+            if (_activeHLId) {
+                if (document.getElementById('hl-handle-start').style.display === 'block') _positionHLHandles(_activeHLId);
+                if (popup.style.opacity !== '0') _scheduleHLFade();   // still in use
+            }
+        }
+
         function _onScrollFrame() {
             if (!scrollMode || _scrollFrozen) return;
             const top = _scrollEl().scrollTop;
@@ -3490,11 +3499,8 @@
                 _scrollMoved = true;
                 _userNavigated = true;
                 _scrollUserAt = performance.now();
-                // The highlight popup and handles sit at fixed screen spots, so they'd be
-                // left behind. Following the text is the next step (#458).
-                const popup = document.getElementById('hl-popup');
-                if (popup && popup.style.display !== 'none' && !_draggingHandle) hideHLPopup();
             }
+            _followHighlightUI();
             // Going back needs 15% of a page past the boundary, so hovering on one
             // doesn't count as turning the page over and over.
             const raw = _pageAtY(top);
@@ -3549,7 +3555,7 @@
 
         function updateScrollModeButtons() {
             const g = document.getElementById('reading-mode-group');
-            if (g) g.style.display = (scrollOffered && format.toLowerCase() === 'epub') ? '' : 'none';
+            if (g) g.style.display = format.toLowerCase() === 'epub' ? '' : 'none';
             document.getElementById('mode-pages')?.classList.toggle('active', !scrollMode);
             document.getElementById('mode-scroll')?.classList.toggle('active', scrollMode);
         }
@@ -6107,6 +6113,11 @@
             if (hs) { hs.style.left = first.left + 'px'; hs.style.top = first.top + 'px'; }
             // End handle: anchored at the bottom-right corner of the last line.
             if (he) { he.style.left = last.right + 'px'; he.style.top = last.bottom + 'px'; }
+            // Scroll mode: a long highlight can have an end scrolled off; hide that handle.
+            const on = (which, y) => (!scrollMode || _draggingHandle === which
+                || (y >= SCROLL_TOP - 4 && y <= SCROLL_TOP + _scrollViewH + 4)) ? '' : 'hidden';
+            if (hs) hs.style.visibility = on('start', first.top);
+            if (he) he.style.visibility = on('end', last.bottom);
         }
 
         function _showHLHandles(hlId) {
@@ -6360,7 +6371,10 @@
             if (!content) return null;
             const col = _columnAtX(x);
             const cx = Math.max(col.left + 1, Math.min(col.right - 1, x));
-            const top = 0, bottom = window.innerHeight;
+            // Scroll mode clips the text to a band; a finger past it means its nearest line.
+            const top    = scrollMode ? SCROLL_TOP + 2 : 0;
+            const bottom = scrollMode ? SCROLL_TOP + _scrollViewH - 2 : window.innerHeight;
+            if (scrollMode) y = Math.max(top, Math.min(bottom, y));
             for (let i = 0; i <= 30; i++) {
                 // 0, +6, -6, +12, -12, … up to ±90px
                 const dy = i === 0 ? 0 : (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 6;
@@ -6380,9 +6394,36 @@
             return null;
         }
 
+        // Scroll mode: holding a handle near the top or bottom of the page keeps it
+        // scrolling, faster the closer to the edge, so a highlight can outgrow the screen.
+        const HANDLE_EDGE_PX = 70, HANDLE_EDGE_SPEED = 480;   // px, px per second at the edge
+        let _handlePoint = null, _handleEdgeRaf = 0;
+        function _handleEdgeStep(prev) {
+            _handleEdgeRaf = requestAnimationFrame((now) => {
+                if (!_draggingHandle || !scrollMode || _scrollFrozen) { _handleEdgeRaf = 0; return; }
+                const p = _handlePoint, top = SCROLL_TOP, bottom = SCROLL_TOP + _scrollViewH;
+                let pull = 0;      // -1 (top edge) .. 1 (bottom edge)
+                if (p && p.y < top + HANDLE_EDGE_PX)         pull = -(top + HANDLE_EDGE_PX - p.y) / HANDLE_EDGE_PX;
+                else if (p && p.y > bottom - HANDLE_EDGE_PX) pull = (p.y - bottom + HANDLE_EDGE_PX) / HANDLE_EDGE_PX;
+                pull = Math.max(-1, Math.min(1, pull));
+                if (pull && prev) {
+                    const el = _scrollEl(), was = el.scrollTop;
+                    const dt = Math.min(50, now - prev) / 1000;
+                    el.scrollTop = Math.max(0, Math.min(_scrollMax, was + (flip180Pref ? -pull : pull) * HANDLE_EDGE_SPEED * dt));
+                    if (el.scrollTop !== was) _dragHandleTo(p.x, p.y);
+                }
+                _handleEdgeStep(now);
+            });
+        }
+
         function _onHandlePointerMove(e) {
             if (!_draggingHandle || !_draggingHLId) return;
             e.preventDefault();
+            _handlePoint = { x: e.clientX, y: e.clientY };
+            _dragHandleTo(e.clientX, e.clientY);
+        }
+
+        function _dragHandleTo(x, y) {
             const stored = _hlRanges.get(_draggingHLId);
             if (!stored) return;
             // Hit-test slightly LEFT of and ABOVE the finger: left so the caret
@@ -6390,7 +6431,7 @@
             // the finger doesn't occlude the target line. Both px are tunable.
             // Over blank space this snaps to the nearest text line in the
             // finger's column rather than freezing or jumping (#399).
-            const caret = _resolveCaretNear(e.clientX - 8, e.clientY - 12);
+            const caret = _resolveCaretNear(x - 8, y - 12);
             if (!caret) return;
             try {
                 if (_draggingHandle === 'start') {
@@ -6412,10 +6453,21 @@
         async function _onHandlePointerUp(e) {
             document.removeEventListener('pointermove', _onHandlePointerMove);
             document.removeEventListener('pointerup',   _onHandlePointerUp);
-            const hlId = _draggingHLId;
+            document.removeEventListener('pointercancel', _onHandlePointerUp);
+            cancelAnimationFrame(_handleEdgeRaf); _handleEdgeRaf = 0; _handlePoint = null;
+            const hlId = _draggingHLId, which = _draggingHandle;
             _draggingHandle = null;
             _draggingHLId   = null;
             if (!hlId) return;
+            if (scrollMode && _hlRanges.has(hlId)) {
+                // Edge scrolling can stop with the dragged line half cut off: bring it into view.
+                const q = _hlRanges.get(hlId).getClientRects();
+                const r = which === 'start' ? q[0] : q[q.length - 1];
+                const over = !r ? 0 : r.top < SCROLL_TOP ? r.top - SCROLL_TOP
+                    : Math.max(0, r.bottom - (SCROLL_TOP + _scrollViewH));
+                if (over) _scrollEl().scrollTop += Math.sign(over) * (flip180Pref ? -1 : 1) * Math.ceil(Math.abs(over));
+                _positionHLHandles(hlId);
+            }
             // If the range is non-empty, persist it.
             const stored = _hlRanges.get(hlId);
             if (stored && stored.toString().trim()) {
@@ -6438,6 +6490,9 @@
             if (_hlPopupTimer) { clearTimeout(_hlPopupTimer); _hlPopupTimer = null; }
             document.addEventListener('pointermove', _onHandlePointerMove, { passive: false });
             document.addEventListener('pointerup',   _onHandlePointerUp,   { once: true });
+            document.addEventListener('pointercancel', _onHandlePointerUp, { once: true });
+            _handlePoint = null;      // no edge scrolling until the finger actually moves
+            if (scrollMode && !_handleEdgeRaf) { _cancelScrollAnim(); _handleEdgeStep(0); }
         }
 
         // Debounced "selection settled" watcher. This is the ONLY thing that
@@ -6527,7 +6582,12 @@
             const popH = popup.offsetHeight || 52;
             let left = rect.left + rect.width / 2 - popW / 2;
             let top  = rect.top - popH - 8;
-            if (top < 8) top = rect.bottom + 8;
+            if (top < 8) {
+                top = rect.bottom + 8;
+                // A highlight taller than the screen (scroll mode) leaves no room on either
+                // side; mid-screen keeps the popup off the drag handles.
+                if (scrollMode && top + popH > SCROLL_TOP + _scrollViewH) top = (window.innerHeight - popH) / 2;
+            }
             left = Math.max(8, Math.min(left, window.innerWidth  - popW - 8));
             top  = Math.max(8, Math.min(top,  window.innerHeight - popH - 8));
             popup.style.left = left + 'px';
@@ -7368,7 +7428,9 @@
         const SEL_JUMP_CONFIRM = 3;  // moving events in one spot before we believe it
 
         function _selPt(node, offset) {
-            return { n: node, o: offset, r: _pointRect(node, offset) };
+            // `s`: scroll position the rect was measured at, so a later comparison can
+            // tell the text scrolling from the selection leaping.
+            return { n: node, o: offset, r: _pointRect(node, offset), s: scrollMode ? _scrollEl().scrollTop : 0 };
         }
         function _samePt(p, node, offset) { return p && p.n === node && p.o === offset; }
 
@@ -7388,7 +7450,8 @@
                 return ok ? null : 'column';
             }
             const lineH = from.r.h || 24;
-            return Math.abs(to.r.y - from.r.y) > lineH * SEL_JUMP_LINES ? 'lines' : null;
+            const scrolled = (to.s - from.s) * (flip180Pref ? -1 : 1);
+            return Math.abs(to.r.y - (from.r.y - scrolled)) > lineH * SEL_JUMP_LINES ? 'lines' : null;
         }
 
         function _logSelJump(reason, from, to, verdict) {
@@ -9359,6 +9422,11 @@
                 if (_topOpenOverlay()) return;
                 touchEndX = e.changedTouches[0].screenX;
                 touchEndY = e.changedTouches[0].screenY;
+                // Scroll mode: drags belong to the browser, only a still finger is a tap.
+                // Checked first, or lifting off after a scroll closes the highlight popup.
+                if (scrollMode && (touchStopsRoll
+                        || Math.abs(touchStartX - touchEndX) > 10 || Math.abs(touchStartY - touchEndY) > 10
+                        || (!_scrollAnim && Math.abs(viewport.scrollTop - touchStartTop) > 2))) return;
                 // If there's a live text selection, suppress page-turn and
                 // tap-to-menu — but do NOT commit the highlight yet. The
                 // settle timer (scheduleSelectionSettleSave, ~SETTLE_MS
@@ -9388,10 +9456,6 @@
                 const diffY = touchStartY - touchEndY;
 
                 console.log('Touch detected:', diffX, diffY);
-
-                // Scroll mode: drags belong to the browser, only a still finger is a tap.
-                if (scrollMode && (touchStopsRoll || Math.abs(diffX) > 10 || Math.abs(diffY) > 10
-                        || (!_scrollAnim && Math.abs(viewport.scrollTop - touchStartTop) > 2))) return;
 
                 // When flipped 180°, invert the swipe and tap directions
                 const isFlipped = flip180Pref;
