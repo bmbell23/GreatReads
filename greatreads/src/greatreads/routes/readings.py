@@ -536,8 +536,10 @@ async def update_reading_progress(
         key = str(cal) if cal else (('abs:' + str(abs_id)) if abs_id else None)
         if key:
             media_l = (db_reading.media or '').lower()
-            mt = 'audiobook' if media_l in ('audio', 'audiobook') else (
-                'physical' if media_l in ('physical', 'hardcover', 'paperback') else 'ebook')
+            # A physical sitting counts paper pages even when the reading's media is
+            # Ebook/Audio (#475).
+            mt = 'physical' if is_phys_sitting else (
+                'audiobook' if media_l in ('audio', 'audiobook') else 'ebook')
             frac = max(0.0, min(1.0, current_percent / 100.0))
             now_ms = int(_t.time() * 1000)
             # Canonical cross-format cursor (#256): convert this native fraction to a

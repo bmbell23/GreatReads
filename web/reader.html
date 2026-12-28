@@ -5060,10 +5060,12 @@
                 const raw = localStorage.getItem(STATE_KEY);
                 if (!raw) return;
                 const st = JSON.parse(raw) || {};
-                if (typeof st.anchor !== 'number') return;
-                const p = findPageForAnchor(st.anchor);
+                // A paper sitting has only a percentage, no paragraph to seek to (#475).
+                const byAnchor = typeof st.anchor === 'number';
+                const p = byAnchor ? findPageForAnchor(st.anchor)
+                    : typeof st.progress === 'number' ? Math.round(st.progress * totalPages) : null;
                 if (p == null || p === currentEpubPage) return;
-                jumpToPage(p, st.anchor);
+                jumpToPage(p, byAnchor ? st.anchor : null);
                 console.log('☁️  Applied newer server position after paint → page', currentEpubPage + 1);
             } catch (_) {}
         }
@@ -5071,6 +5073,14 @@
         async function syncReadingStateFromServer() {
             if (!bookId) return;
             try {
+                // Audio-typed local state counts as ts-less, see #266 below.
+                const localTsNow = () => {
+                    try {
+                        const ls = JSON.parse(localStorage.getItem(STATE_KEY) || 'null') || {};
+                        return (ls.mediaType === 'audiobook') ? 0 : (ls.ts || 0);
+                    } catch (_) { return 0; }
+                };
+                const localTsAtOpen = localTsNow();
                 const candidates = [];
                 try {
                     const r = await fetch(API_URL + '/progress/' + encodeURIComponent(bookId) + '?as=ebook');
@@ -5079,25 +5089,23 @@
                 const sibAudio = await fetchAudiobookSibling();
                 if (sibAudio && !sibAudio.error) candidates.push(sibAudio);
 
-                let localTs = 0;
-                try {
-                    const raw = localStorage.getItem(STATE_KEY);
-                    if (raw) {
-                        const ls = JSON.parse(raw) || {};
-                        // #266: the audiobook player stamps ereader.state.<ebookId>
-                        // with the RAW audio fraction (mediaType:'audiobook') + a fresh
-                        // ts. That marker must NOT gate the server's cross-format rebase
-                        // — otherwise switching audio→ebook resumes from the raw audio
-                        // % (wrong chapter). Treat an audio-typed local state as ts-less
-                        // so the rebased + chapter-anchored server position always wins.
-                        localTs = (ls.mediaType === 'audiobook') ? 0 : (ls.ts || 0);
-                    }
-                } catch (_) {}
+                // #266: the audiobook player stamps ereader.state.<ebookId>
+                // with the RAW audio fraction (mediaType:'audiobook') + a fresh
+                // ts. That marker must NOT gate the server's cross-format rebase
+                // — otherwise switching audio→ebook resumes from the raw audio
+                // % (wrong chapter). Treat an audio-typed local state as ts-less
+                // so the rebased + chapter-anchored server position always wins.
+                const localTs = localTsNow();
 
                 const valid = candidates.filter(x => x && !x.error && x.updated);
                 valid.sort((a, b) => (b.updated || 0) - (a.updated || 0));
                 const remote = valid[0];
-                if (remote && remote.updated > localTs) {
+                // Progress saved in GreatReads itself (a paper sitting) also beats a page
+                // turned while this request was in flight: that turn was made from the old
+                // spot, and saving it would erase the paper position (#475).
+                const fromPaper = !!remote && remote.source === 'greatreads';
+                if (remote && remote.updated > (fromPaper ? localTsAtOpen : localTs)) {
+                    if (fromPaper) _pendingState = null;
                     // Server wins — adopt remote position. An audiobook winner
                     // has no ebook anchor/page/font, so drop those. Prefer a
                     // chapter-aligned anchor (#25): match its chapter title to an
