@@ -3172,6 +3172,69 @@
             }
         }
 
+        // How much of the book's TEXT lies before the top of the page, 0..1 (#469). Unlike
+        // page/total this is the same number in Pages and Scroll and at any font size, so the
+        // server uses it to tell new ground from re-reading. Null when it can't be measured.
+        let _textMap = null;    // {els, starts, total}: characters before each paragraph
+        function _getTextMap(content) {
+            if (_textMap && _textMap.els[0].isConnected) return _textMap;
+            const els = [], starts = [];
+            const w = document.createTreeWalker(content, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, null);
+            let n, total = 0;
+            while ((n = w.nextNode())) {
+                if (n.nodeType === 3) total += n.length;
+                else if (n.dataset && n.dataset.anchor != null) { els.push(n); starts.push(total); }
+            }
+            return (_textMap = els.length && total ? { els, starts, total } : null);
+        }
+        function _textFrac() {
+            const content = document.getElementById('epub-content');
+            const map = content && _getTextMap(content);
+            if (!map) return null;
+            let i, offset = 0;
+            if (scrollMode) {
+                const fine = _scrollFine();
+                if (!fine) return null;
+                i = map.els.findIndex(el => Number(el.dataset.anchor) === fine.anchor);
+                offset = fine.offset;
+            } else {
+                if (!columnStride) return null;
+                // Measured against the content box, so a page slide in progress doesn't matter.
+                const box = content.getBoundingClientRect();
+                const pageOf = r => Math.floor(((flip180Pref ? box.right - r.right : r.left - box.left) + 2) / columnStride);
+                // First paragraph that reaches this page, then its first character on it.
+                let lo = 0, hi = map.els.length;
+                while (lo < hi) {
+                    const mid = (lo + hi) >> 1;
+                    let m = mid, rects = [];
+                    while (m < hi && !(rects = map.els[m].getClientRects()).length) m++;
+                    if (m === hi) { hi = mid; continue; }
+                    if (pageOf(rects[rects.length - 1]) >= currentEpubPage) hi = mid; else lo = m + 1;
+                }
+                i = lo;
+                if (i >= map.els.length) return null;
+                const text = _textNodesOf(map.els[i]);
+                const range = document.createRange();
+                const charPage = k => {      // page of character k, or of the next one drawn
+                    for (const t of text.nodes) {
+                        for (let j = Math.max(0, k - t.at); j < t.n.length; j++) {
+                            range.setStart(t.n, j); range.setEnd(t.n, j + 1);
+                            const r = range.getClientRects()[0];
+                            if (r && r.height) return pageOf(r);
+                        }
+                    }
+                    return Infinity;
+                };
+                let a = 0, b = text.length;
+                while (a < b) {
+                    const mid = (a + b) >> 1;
+                    if (charPage(mid) >= currentEpubPage) b = mid; else a = mid + 1;
+                }
+                offset = a;
+            }
+            return i < 0 ? null : Math.min(1, (map.starts[i] + offset) / map.total);
+        }
+
         // Best available "line at the top of the page", for anything about to reflow.
         // The options panel covers the page, which blinds paged mode's hit test, so fall
         // back to the line recorded when this position was last rendered.
@@ -4324,6 +4387,7 @@
                     page: currentEpubPage,
                     total: totalPages,
                     progress: _prog,
+                    textFrac: _textFrac(),
                     storyFrac: Math.max(0, Math.min(1, (_prog - _contentStart) / _span)),
                     anchor: anchor,
                     fontSize: fontSize,
@@ -4754,6 +4818,8 @@
                 page:        _pendingState.page,
                 total:       _pendingState.total,
                 progress:    _pendingState.progress,
+                // Layout-independent position: decides new ground vs re-reading (#469).
+                textFrac:    _pendingState.textFrac ?? undefined,
                 fontSize:    _pendingState.fontSize,
                 // Cross-format resume anchor (#25): the chapter + fraction the
                 // audiobook will match against when this is the newest record.
