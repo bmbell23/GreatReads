@@ -815,6 +815,38 @@ def _progress_delta(item, prev):
         return a - b
     return 0.0
 
+def _valid_frac(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
+
+def _next_text_mark(item, prev):
+    """Furthest ebook TEXT position reached (0..1), or None (#469).
+
+    `progress` is page/total, and Pages and Scroll give the same line different
+    fractions, so comparing it across a mode switch mistakes new pages for re-reading.
+    `textFrac` is the share of the book's characters read: the same in every layout.
+    Call after `maxProgress` is set on `item`."""
+    prev = prev or {}
+    cur, mark = item.get('textFrac'), prev.get('maxText')
+    p, old_max = item.get('progress'), prev.get('maxProgress')
+    if cur is None:
+        # Written without a text position (audio, an older reader). If it moved the
+        # furthest point, our mark is out of date: drop it and re-seed next time.
+        moved = _valid_frac(item.get('maxProgress')) and item['maxProgress'] > (old_max or 0)
+        return None if moved else mark
+    if _valid_frac(mark):
+        return max(cur, mark)
+    # First text position for this book: if it is behind the old mark, stay behind it.
+    behind = max(0.0, old_max - p) if _valid_frac(old_max) and _valid_frac(p) else 0.0
+    return min(1.0, cur + behind)
+
+def _reset_ebook_mark(item):
+    """Pull both ebook credit marks back to the current position."""
+    item['maxProgress'] = float(item['progress'])
+    if item.get('textFrac') is not None:
+        item['maxText'] = item['textFrac']
+    else:
+        item.pop('maxText', None)
+
 def _invalidate_auto_wpd():
     """Drop the cached auto-WPD blend (#369). Never raises."""
     try:
@@ -876,8 +908,10 @@ def _record_reading_activity(book_key, item, prev, body):
             # Re-read HWM gate (#79): credit ebook words only when this flush advanced
             # past the furthest progress ever reached; re-reading already-read pages
             # (end-progress at/under the high-water-mark) counts time only — like audio.
-            prior_max_p = (prev or {}).get('maxProgress')
-            cur_p = item.get('progress')
+            # Compared by text position when both sides have one (#469).
+            prior_max_p, cur_p = (prev or {}).get('maxText'), item.get('textFrac')
+            if prior_max_p is None or cur_p is None:
+                prior_max_p, cur_p = (prev or {}).get('maxProgress'), item.get('progress')
             if isinstance(prior_max_p, (int, float)) and isinstance(cur_p, (int, float)) and cur_p <= prior_max_p:
                 words = 0
             # Sanity gate (#59): a client pagination race — totalPages momentarily 1
@@ -3645,7 +3679,7 @@ def reset_progress_credit_mark(book_id):
         if not item:
             return JSONResponse({'error': 'not found'}, status_code=404)
         if item.get('progress') is not None:
-            try: item['maxProgress'] = float(item['progress'])
+            try: _reset_ebook_mark(item)
             except (TypeError, ValueError): pass
         if item.get('position') is not None:
             try: item['maxPosition'] = float(item['position'])
@@ -3702,7 +3736,7 @@ def recredit_ebook_sessions(gr_book_id: int):
             item = data.get(str(k))
             if item and item.get('progress') is not None:
                 try:
-                    item['maxProgress'] = float(item['progress'])
+                    _reset_ebook_mark(item)
                     data[str(k)] = item
                 except (TypeError, ValueError):
                     pass
@@ -3780,6 +3814,8 @@ async def _put_progress_impl(book_id, request: Request):
         item['chapterTitle'] = body.get('chapterTitle')
     if body.get('chapterFraction') is not None:
         item['chapterFraction'] = body.get('chapterFraction')
+    if _valid_frac(body.get('textFrac')):
+        item['textFrac'] = float(body['textFrac'])
     with _progress_lock:
         data = _load_progress()
         prev = data.get(str(book_id))     # snapshot BEFORE overwrite — for activity deltas (#30)
@@ -3802,6 +3838,9 @@ async def _put_progress_impl(book_id, request: Request):
                 item['maxProgress'] = max(_cp, float(_pmp)) if isinstance(_pmp, (int, float)) else _cp
             except (TypeError, ValueError):
                 pass
+        _mark = _next_text_mark(item, prev)
+        if _mark is not None:
+            item['maxText'] = _mark
         # Canonical cross-format cursor (#256): store the story-relative fraction
         # this write lands at, tagged with the writing format, so the OTHER formats
         # resume at the same story point (rebased in get_progress via ?as=).
