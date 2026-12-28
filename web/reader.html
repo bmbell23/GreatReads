@@ -2993,13 +2993,17 @@
         // — NOT [0, pageWidth). Filtering on [0, pageWidth) only worked on
         // page 0, which is why every font-size change was teleporting the
         // user to the front cover.
+        // Pages mode: how far along the row of pages a rect starts. The 180° flip turns the
+        // content around, so the book then starts at its right edge (#471).
+        function _pagedLeft(rect, box) { return flip180Pref ? box.right - rect.right : rect.left - box.left; }
+
         function captureFirstVisibleAnchor() {
             if (scrollMode) return _scrollFirstAnchor();
             const content = document.getElementById('epub-content');
             if (!content || !columnStride) return null;
             const anchors = content.querySelectorAll('[data-anchor]');
             if (!anchors.length) return null;
-            const contentLeft = content.getBoundingClientRect().left;
+            const box = content.getBoundingClientRect();
             const pageStart = currentEpubPage * columnStride;
             const pageEnd   = pageStart + pageWidth;
             //
@@ -3024,7 +3028,7 @@
             for (const el of anchors) {
                 const rects = el.getClientRects();
                 if (!rects.length) continue;
-                const firstLeft = rects[0].left - contentLeft;
+                const firstLeft = _pagedLeft(rects[0], box);
                 if (firstLeft >= pageStart - 2 && firstLeft < pageEnd && firstLeft < bestLeft) {
                     bestLeft = firstLeft;
                     const n = parseInt(el.dataset.anchor, 10);
@@ -3044,7 +3048,7 @@
             for (const el of anchors) {
                 const rects = el.getClientRects();
                 for (let i = 0; i < rects.length; i++) {
-                    const left = rects[i].left - contentLeft;
+                    const left = _pagedLeft(rects[i], box);
                     if (left >= pageStart - 2 && left < pageEnd && left < bestLeft) {
                         bestLeft = left;
                         const n = parseInt(el.dataset.anchor, 10);
@@ -3064,7 +3068,7 @@
             if (!content || idx == null || !columnStride) return null;
             const el = content.querySelector('[data-anchor="' + idx + '"]');
             if (!el) return null;
-            const rawLeft = el.getBoundingClientRect().left - content.getBoundingClientRect().left;
+            const rawLeft = _pagedLeft(el.getBoundingClientRect(), content.getBoundingClientRect());
             return Math.max(0, Math.floor(rawLeft / columnStride));
         }
 
@@ -3081,58 +3085,48 @@
         // restoring to the next-paragraph's start drifts the user forward by
         // up to a paragraph's worth of lines. With a char offset we restore
         // to the same character, eliminating that drift across reflows.
+        //
+        // Measured from the text itself, not a hit test on the screen: an open panel or a
+        // page still sliding would make a hit test miss, or answer for the old page (#471).
         function captureFineAnchor() {
             if (scrollMode) return _scrollFine();
-            const viewport = document.getElementById('epub-viewport');
-            const content  = document.getElementById('epub-content');
-            if (!viewport || !content) return null;
-            const vRect = viewport.getBoundingClientRect();
-            // Left edge of the visible reading column (the left one in dual-page mode),
-            // starting on the first text line, i.e. BELOW the content's top padding:
-            // probing inside the padding never hit any text (#459). A few half-line
-            // steps get past a heading's margin; further down than that, the caller's
-            // paragraph fallback is the better answer.
-            const cs  = getComputedStyle(content);
-            const lh  = parseFloat(cs.lineHeight) || 28;
-            const x   = vRect.left + SIDE_PADDING + 4;
-            const y0  = vRect.top + (parseFloat(cs.paddingTop) || 0) + lh / 2;
-            const maxX = vRect.left + pageWidth / (currentColumnCount || 1) - SIDE_PADDING;
-            let textNode = null, off = 0;
-            for (let i = 0; i <= 6 && !textNode; i++) {
-                const y = y0 + i * lh / 2;
-                const r = flip180Pref
-                    ? _rawCaretAt(window.innerWidth - x, window.innerHeight - y)
-                    : _rawCaretAt(x, y);
-                if (!r || r.startContainer.nodeType !== 3 || !content.contains(r.startContainer)) continue;
-                // Over blank space Chromium answers with some far-off caret; reject those.
-                const pr = _pointRect(r.startContainer, r.startOffset);
-                if (!pr) continue;
-                const px = flip180Pref ? window.innerWidth - pr.x : pr.x;
-                const py = flip180Pref ? window.innerHeight - pr.y : pr.y;
-                if (Math.abs(py - y) > pr.h || px < x - 12 || px > maxX) continue;
-                textNode = r.startContainer; off = r.startOffset;
+            const content = document.getElementById('epub-content');
+            const map = content && columnStride ? _getTextMap(content) : null;
+            if (!map) return null;
+            const box = content.getBoundingClientRect();
+            const pageOf = r => Math.floor((_pagedLeft(r, box) + 2) / columnStride);
+            // First paragraph that reaches this page, then its first character on it.
+            let lo = 0, hi = map.els.length;
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                let m = mid, rects = [];
+                while (m < hi && !(rects = map.els[m].getClientRects()).length) m++;
+                if (m === hi) { hi = mid; continue; }
+                if (pageOf(rects[rects.length - 1]) >= currentEpubPage) hi = mid; else lo = m + 1;
             }
-            if (!textNode) return null;
-            let el = textNode.parentElement;
-            while (el && !(el.dataset && el.dataset.anchor)) el = el.parentElement;
-            if (!el) return null;
-            const anchorIdx = parseInt(el.dataset.anchor, 10);
-            if (!isFinite(anchorIdx)) return null;
-            // Walk the anchor's text nodes to sum lengths up to the hit node.
-            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
-            let charOff = 0, n;
-            while ((n = walker.nextNode())) {
-                if (n === textNode) return { anchor: anchorIdx, offset: charOff + off };
-                charOff += n.nodeValue.length;
+            if (lo >= map.els.length) return null;
+            const text = _textNodesOf(map.els[lo]);
+            let a = 0, b = text.length;
+            while (a < b) {
+                const mid = (a + b) >> 1, rect = _drawnRect(text, mid);
+                if (!rect || pageOf(rect) >= currentEpubPage) b = mid; else a = mid + 1;
             }
-            return { anchor: anchorIdx, offset: 0 };
+            return { anchor: Number(map.els[lo].dataset.anchor), offset: a };
+        }
+        // Screen rect of character k, or of the next one that is actually drawn.
+        function _drawnRect(text, k) {
+            const range = document.createRange();
+            for (const t of text.nodes) {
+                for (let j = Math.max(0, k - t.at); j < t.n.length; j++) {
+                    range.setStart(t.n, j); range.setEnd(t.n, j + 1);
+                    const r = range.getClientRects()[0];
+                    if (r && r.height) return r;
+                }
+            }
+            return null;
         }
 
-        // Resolve a fine anchor to a page index in the current (reflowed)
-        // layout. Walks the anchor's text nodes to find the one containing
-        // the target character, then reads a 1-char Range's bounding rect
-        // to convert horizontal position → page. Falls back to the anchor's
-        // own left edge if the character is past the end.
+        // Inverse of captureFineAnchor(): the page that now holds that character.
         function findPageForFineAnchor(fine) {
             if (!fine || typeof fine !== 'object') return null;
             if (scrollMode) return _scrollPageFor(fine);
@@ -3140,36 +3134,8 @@
             if (!content || !columnStride) return null;
             const el = content.querySelector('[data-anchor="' + fine.anchor + '"]');
             if (!el) return null;
-            const target = Math.max(0, fine.offset | 0);
-            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
-            let seen = 0, node = null, localOff = 0, cur;
-            while ((cur = walker.nextNode())) {
-                const len = cur.nodeValue.length;
-                if (seen + len > target) {
-                    node = cur; localOff = Math.max(0, target - seen);
-                    break;
-                }
-                seen += len;
-            }
-            const contentLeft = content.getBoundingClientRect().left;
-            if (!node) {
-                const left = el.getBoundingClientRect().left - contentLeft;
-                return Math.max(0, Math.floor(left / columnStride));
-            }
-            try {
-                const r = document.createRange();
-                r.setStart(node, localOff);
-                r.setEnd(node, Math.min(localOff + 1, node.nodeValue.length));
-                const rect = r.getBoundingClientRect();
-                if (!rect || (rect.width === 0 && rect.height === 0)) {
-                    const left = el.getBoundingClientRect().left - contentLeft;
-                    return Math.max(0, Math.floor(left / columnStride));
-                }
-                const left = rect.left - contentLeft;
-                return Math.max(0, Math.floor(left / columnStride));
-            } catch (_) {
-                return null;
-            }
+            const rect = _drawnRect(_textNodesOf(el), Math.max(0, fine.offset | 0)) || el.getBoundingClientRect();
+            return Math.max(0, Math.floor(_pagedLeft(rect, content.getBoundingClientRect()) / columnStride));
         }
 
         // How much of the book's TEXT lies before the top of the page, 0..1 (#469). Unlike
@@ -3191,59 +3157,18 @@
             const content = document.getElementById('epub-content');
             const map = content && _getTextMap(content);
             if (!map) return null;
-            let i, offset = 0;
-            if (scrollMode) {
-                const fine = _scrollFine();
-                if (!fine) return null;
-                i = map.els.findIndex(el => Number(el.dataset.anchor) === fine.anchor);
-                offset = fine.offset;
-            } else {
-                if (!columnStride) return null;
-                // Measured against the content box, so a page slide in progress doesn't matter.
-                const box = content.getBoundingClientRect();
-                const pageOf = r => Math.floor(((flip180Pref ? box.right - r.right : r.left - box.left) + 2) / columnStride);
-                // First paragraph that reaches this page, then its first character on it.
-                let lo = 0, hi = map.els.length;
-                while (lo < hi) {
-                    const mid = (lo + hi) >> 1;
-                    let m = mid, rects = [];
-                    while (m < hi && !(rects = map.els[m].getClientRects()).length) m++;
-                    if (m === hi) { hi = mid; continue; }
-                    if (pageOf(rects[rects.length - 1]) >= currentEpubPage) hi = mid; else lo = m + 1;
-                }
-                i = lo;
-                if (i >= map.els.length) return null;
-                const text = _textNodesOf(map.els[i]);
-                const range = document.createRange();
-                const charPage = k => {      // page of character k, or of the next one drawn
-                    for (const t of text.nodes) {
-                        for (let j = Math.max(0, k - t.at); j < t.n.length; j++) {
-                            range.setStart(t.n, j); range.setEnd(t.n, j + 1);
-                            const r = range.getClientRects()[0];
-                            if (r && r.height) return pageOf(r);
-                        }
-                    }
-                    return Infinity;
-                };
-                let a = 0, b = text.length;
-                while (a < b) {
-                    const mid = (a + b) >> 1;
-                    if (charPage(mid) >= currentEpubPage) b = mid; else a = mid + 1;
-                }
-                offset = a;
-            }
-            return i < 0 ? null : Math.min(1, (map.starts[i] + offset) / map.total);
+            const fine = captureFineAnchor();
+            const i = fine ? map.els.findIndex(el => Number(el.dataset.anchor) === fine.anchor) : -1;
+            return i < 0 ? null : Math.min(1, (map.starts[i] + fine.offset) / map.total);
         }
 
-        // Best available "line at the top of the page", for anything about to reflow.
-        // The options panel covers the page, which blinds paged mode's hit test, so fall
-        // back to the line recorded when this position was last rendered.
+        // Best available "line at the top of the page", for anything about to reflow. In
+        // Pages, the line recorded when the page was rendered: after a resize the layout no
+        // longer matches columnStride, so measuring now could answer for the wrong page.
         function captureReadingAnchor() {
-            if (scrollMode && !_scrollMoved && _lastRenderedAnchor != null) return _lastRenderedAnchor;
-            const fine = captureFineAnchor();
-            if (fine) return fine;
-            if (_lastRenderedAnchor && typeof _lastRenderedAnchor === 'object') return _lastRenderedAnchor;
-            return captureFirstVisibleAnchor();
+            if ((!scrollMode || !_scrollMoved) && _lastRenderedAnchor != null
+                    && (scrollMode || typeof _lastRenderedAnchor === 'object')) return _lastRenderedAnchor;
+            return captureFineAnchor() ?? _lastRenderedAnchor ?? captureFirstVisibleAnchor();
         }
 
         // ---------- Scroll mode (#459) ----------
@@ -3594,7 +3519,7 @@
 
             const spacers = Array.from(content.querySelectorAll('.dual-page-chapter-spacer'));
             if (!spacers.length) return;
-            const contentLeft = content.getBoundingClientRect().left;
+            const box = content.getBoundingClientRect();
             const colWidth = columnStride / currentColumnCount; // one column slot
 
             // Natural column index of each chapter (the element after its
@@ -3607,7 +3532,7 @@
                 if (!el) return null;
                 const rects = el.getClientRects();
                 const r = (rects && rects.length) ? rects[0] : el.getBoundingClientRect();
-                const left = r.left - contentLeft;
+                const left = _pagedLeft(r, box);
                 return Math.round((left - SIDE_PADDING) / colWidth);
             });
 
@@ -4058,28 +3983,9 @@
             // because by the time the resize event fires, the WebView has
             // already reflowed to the new viewport width but columnStride
             // is still stale, so a fresh capture there would lie.
-            // Fine anchor preferred (character-precise, survives mid-paragraph
-            // reflow). Falls back to integer paragraph anchor if caretRangeFromPoint
-            // isn't available or returns no hit (e.g. blank column on last page).
-            if (animated) {
-                // Mid-slide the hit test still sees the OLD page, so take the paragraph
-                // now and the exact line once the 0.3s slide is done.
-                _lastRenderedAnchor = captureFirstVisibleAnchor();
-                clearTimeout(_fineAfterSlide);
-                const page = currentEpubPage;
-                _fineAfterSlide = setTimeout(() => {
-                    if (scrollMode || page !== currentEpubPage || content.style.visibility === 'hidden') return;
-                    // A resize is pending: columnStride no longer matches the screen.
-                    const vv = window.visualViewport;
-                    if (Math.round((vv && vv.width) || window.innerWidth) !== _lastPaginatedW) return;
-                    _lastRenderedAnchor = captureFineAnchor() ?? _lastRenderedAnchor;
-                }, 350);
-            } else {
-                clearTimeout(_fineAfterSlide);
-                _lastRenderedAnchor = captureFineAnchor() ?? captureFirstVisibleAnchor();
-            }
+            // Fine anchor preferred (character-precise, survives mid-paragraph reflow).
+            _lastRenderedAnchor = captureFineAnchor() ?? captureFirstVisibleAnchor();
         }
-        let _fineAfterSlide = null;
 
         // Flatten tocTree (hierarchical TOC parsed from nav.xhtml / toc.ncx)
         // in reading order, recording each item's depth so updateProgress()
