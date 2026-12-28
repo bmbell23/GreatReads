@@ -485,6 +485,16 @@ def _asset_ver() -> str:
 
 templates.env.globals["asset_ver"] = _asset_ver()
 
+
+def _page_build() -> str:
+    """The build that rendered this page: same value as /api/build-time, so an open page
+    can tell when the server has moved on (#482)."""
+    from .ereader_api import _read_build_stamp
+    return _read_build_stamp()
+
+
+templates.env.globals["page_build"] = _page_build
+
 # Include routers
 # Auth router includes both API routes and page routes, so include it without prefix
 app.include_router(auth.router, tags=["auth"])

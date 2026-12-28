@@ -20,7 +20,8 @@ android {
     defaultConfig {
         applicationId "com.ereader.simple"
         minSdk 24
-        targetSdk 34
+        // 35: Android 17 installs an app's own update without a prompt only from 35 up (#482).
+        targetSdk 35
         versionCode appVersionCode
         versionName appSemver
     }

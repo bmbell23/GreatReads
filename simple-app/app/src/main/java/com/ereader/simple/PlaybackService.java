@@ -66,6 +66,14 @@ public class PlaybackService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     static boolean isRunning() { return sInstance != null; }
+    // #482: playing, or paused so recently that the headphones' play button should still work.
+    private static final long PAUSED_KEEP_MS = 2 * 60 * 60 * 1000L;
+    private volatile long lastPlayedAt = android.os.SystemClock.elapsedRealtime();
+    static boolean inUse() {
+        PlaybackService s = sInstance;
+        return s != null && (s.playing
+            || android.os.SystemClock.elapsedRealtime() - s.lastPlayedAt < PAUSED_KEEP_MS);
+    }
 
     // Called (on the UI thread) from MainActivity.JsBridge while the service is
     // already running, so we never trigger a background FGS start.
@@ -212,6 +220,7 @@ public class PlaybackService extends Service {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GreatReads:playback");
             wakeLock.setReferenceCounted(false);
         }
+        lastPlayedAt = android.os.SystemClock.elapsedRealtime();   // every play/pause/progress report
         if (playing) { if (!wakeLock.isHeld()) wakeLock.acquire(); }
         else if (wakeLock.isHeld()) wakeLock.release();
     }

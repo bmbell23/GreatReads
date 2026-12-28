@@ -605,6 +605,9 @@
     <script src="{{ url_for('static', path='/js/quotes.js') }}?v={{ asset_ver }}"></script>
     <!-- Leaves an offline-usable snapshot of Home behind on every online visit (#275). -->
     <script src="{{ url_for('static', path='/js/offline_snapshot.js') }}?v={{ asset_ver }}"></script>
+    <!-- Reloads a page left open once the server runs a newer build (#482). -->
+    <script>window.GR_PAGE_BUILD = {{ page_build()|tojson }};</script>
+    <script src="{{ url_for('static', path='/js/auto_refresh.js') }}?v={{ asset_ver }}"></script>
     <script>
     // #277: quiet nudge when the server has a newer APK than this device is running.
     // Android app only, never blocks, and stays silent when the check fails.
