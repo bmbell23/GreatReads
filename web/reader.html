@@ -171,6 +171,23 @@
             margin-left: 0;
             margin-right: 0;
         }
+        /* Scroll mode (#459): the viewport shrinks to the band between the top icons
+           and the bottom stats, and scrolls the book natively as one long column.
+           60px / 40px mirror paged mode's top / bottom padding (SCROLL_TOP/BOTTOM). */
+        body.scroll-mode #epub-viewport {
+            margin-top: 60px;
+            overflow-x: hidden;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            scrollbar-width: none;
+        }
+        body.scroll-mode #epub-viewport::-webkit-scrollbar { display: none; }
+        /* flow-root: without top padding, the first child's margin would push the whole book down. */
+        body.scroll-mode #epub-content { padding-top: 0; display: flow-root; }
+        /* Chapters can't start on a fresh page here, so they get a clear gap instead. */
+        body.scroll-mode #epub-content .epub-spine-item:not(.epub-spine-item-first) { padding-top: 5em; }
+        body.scroll-mode #epub-content img,
+        body.scroll-mode #epub-content svg { max-height: calc(100vh - 140px) !important; }
         /* Scene / POV break spacer (tagged in renderEpubContent). The EPUB
            marks a scene change with a content-empty paragraph; on its own that
            collapses to nothing here. Give it a real line of height — and a
@@ -1590,6 +1607,17 @@
             </div>
         </div>
 
+        <!-- Hidden until highlighting works in scroll mode (#458); see scrollOffered. -->
+        <div class="setting-group" id="reading-mode-group" style="display:none">
+            <span class="setting-label">Reading mode</span>
+            <div class="setting-controls">
+                <div class="pill-toggle">
+                    <button id="mode-pages"  onclick="setScrollMode(false)">Pages</button>
+                    <button id="mode-scroll" onclick="setScrollMode(true)">Scroll</button>
+                </div>
+            </div>
+        </div>
+
         <div class="setting-group">
             <span class="setting-label">Flip 180°</span>
             <div class="setting-controls">
@@ -2169,6 +2197,27 @@
         let isDualPage = dualPagePref && isFoldOpen();
         // Apply body class immediately so calculatePages() sees it on first call.
         if (isDualPage) document.body.classList.add('dual-page');
+
+        // Scroll mode (#459): the book as one long column, scrolled by hand. A "page" is
+        // then a virtual one, a screenful derived from the scroll position, so progress,
+        // time left, word credit and sync keep running on currentEpubPage/totalPages.
+        // The setting stays hidden until highlighting supports it (#458): opening the
+        // reader once with ?scroll=1 offers it on this device, ?scroll=0 withdraws it.
+        const SCROLL_OFFER_KEY = 'ereader.scrollOffered';
+        const SCROLL_MODE_KEY  = 'ereader.scrollMode';     // '1' | '0'
+        const scrollOffered = (() => {
+            try {
+                const q = new URLSearchParams(location.search).get('scroll');
+                if (q === '1' || q === '0') localStorage.setItem(SCROLL_OFFER_KEY, q);
+                return localStorage.getItem(SCROLL_OFFER_KEY) === '1';
+            } catch (e) { return false; }
+        })();
+        let scrollMode = (() => {
+            try {
+                return scrollOffered && format.toLowerCase() === 'epub'
+                    && localStorage.getItem(SCROLL_MODE_KEY) === '1';
+            } catch (e) { return false; }
+        })();
 
         function goBack() {
             // Leaving the book deliberately — stop the "/" bootstrap from
@@ -3038,6 +3087,7 @@
         // page 0, which is why every font-size change was teleporting the
         // user to the front cover.
         function captureFirstVisibleAnchor() {
+            if (scrollMode) return _scrollFirstAnchor();
             const content = document.getElementById('epub-content');
             if (!content || !columnStride) return null;
             const anchors = content.querySelectorAll('[data-anchor]');
@@ -3102,6 +3152,7 @@
         // re-pagination. Uses the raw column position (element offset within
         // content) divided by columnStride.
         function findPageForAnchor(idx) {
+            if (scrollMode) return _scrollPageFor(idx);
             const content = document.getElementById('epub-content');
             if (!content || idx == null || !columnStride) return null;
             const el = content.querySelector('[data-anchor="' + idx + '"]');
@@ -3124,29 +3175,35 @@
         // up to a paragraph's worth of lines. With a char offset we restore
         // to the same character, eliminating that drift across reflows.
         function captureFineAnchor() {
+            if (scrollMode) return _scrollFine();
             const viewport = document.getElementById('epub-viewport');
             const content  = document.getElementById('epub-content');
             if (!viewport || !content) return null;
             const vRect = viewport.getBoundingClientRect();
-            // Top-left of the visible reading column. SIDE_PADDING is the
-            // gutter inset; the small y nudge clears any line-leading above
-            // the first baseline. In dual-page mode this is the left column,
-            // which is correct — "first visible line" is what we preserve.
-            const x = vRect.left + SIDE_PADDING + 4;
-            const y = vRect.top + 8;
-            // Chromium WebView ships caretRangeFromPoint; spec-compliant
-            // browsers expose caretPositionFromPoint. Support both.
+            // Left edge of the visible reading column (the left one in dual-page mode),
+            // starting on the first text line, i.e. BELOW the content's top padding:
+            // probing inside the padding never hit any text (#459). A few half-line
+            // steps get past a heading's margin; further down than that, the caller's
+            // paragraph fallback is the better answer.
+            const cs  = getComputedStyle(content);
+            const lh  = parseFloat(cs.lineHeight) || 28;
+            const x   = vRect.left + SIDE_PADDING + 4;
+            const y0  = vRect.top + (parseFloat(cs.paddingTop) || 0) + lh / 2;
+            const maxX = vRect.left + pageWidth / (currentColumnCount || 1) - SIDE_PADDING;
             let textNode = null, off = 0;
-            if (document.caretRangeFromPoint) {
-                const r = document.caretRangeFromPoint(x, y);
-                if (r && r.startContainer && r.startContainer.nodeType === 3) {
-                    textNode = r.startContainer; off = r.startOffset;
-                }
-            } else if (document.caretPositionFromPoint) {
-                const p = document.caretPositionFromPoint(x, y);
-                if (p && p.offsetNode && p.offsetNode.nodeType === 3) {
-                    textNode = p.offsetNode; off = p.offset;
-                }
+            for (let i = 0; i <= 6 && !textNode; i++) {
+                const y = y0 + i * lh / 2;
+                const r = flip180Pref
+                    ? _rawCaretAt(window.innerWidth - x, window.innerHeight - y)
+                    : _rawCaretAt(x, y);
+                if (!r || r.startContainer.nodeType !== 3 || !content.contains(r.startContainer)) continue;
+                // Over blank space Chromium answers with some far-off caret; reject those.
+                const pr = _pointRect(r.startContainer, r.startOffset);
+                if (!pr) continue;
+                const px = flip180Pref ? window.innerWidth - pr.x : pr.x;
+                const py = flip180Pref ? window.innerHeight - pr.y : pr.y;
+                if (Math.abs(py - y) > pr.h || px < x - 12 || px > maxX) continue;
+                textNode = r.startContainer; off = r.startOffset;
             }
             if (!textNode) return null;
             let el = textNode.parentElement;
@@ -3171,6 +3228,7 @@
         // own left edge if the character is past the end.
         function findPageForFineAnchor(fine) {
             if (!fine || typeof fine !== 'object') return null;
+            if (scrollMode) return _scrollPageFor(fine);
             const content = document.getElementById('epub-content');
             if (!content || !columnStride) return null;
             const el = content.querySelector('[data-anchor="' + fine.anchor + '"]');
@@ -3180,7 +3238,7 @@
             let seen = 0, node = null, localOff = 0, cur;
             while ((cur = walker.nextNode())) {
                 const len = cur.nodeValue.length;
-                if (seen + len >= target) {
+                if (seen + len > target) {
                     node = cur; localOff = Math.max(0, target - seen);
                     break;
                 }
@@ -3205,6 +3263,309 @@
             } catch (_) {
                 return null;
             }
+        }
+
+        // Best available "line at the top of the page", for anything about to reflow.
+        // The options panel covers the page, which blinds paged mode's hit test, so fall
+        // back to the line recorded when this position was last rendered.
+        function captureReadingAnchor() {
+            if (scrollMode && !_scrollMoved && _lastRenderedAnchor != null) return _lastRenderedAnchor;
+            const fine = captureFineAnchor();
+            if (fine) return fine;
+            if (_lastRenderedAnchor && typeof _lastRenderedAnchor === 'object') return _lastRenderedAnchor;
+            return captureFirstVisibleAnchor();
+        }
+
+        // ---------- Scroll mode (#459) ----------
+        // "y" below is always a distance down the book, i.e. a scrollTop value.
+        const SCROLL_TOP = 60, SCROLL_BOTTOM = 40;   // keep in step with body.scroll-mode CSS
+        const SCROLL_MAX_TEXT = 720;                 // widest text column (unfolded, desktop)
+        let _scrollViewH = 0;       // height of the scrolling band
+        let _scrollStride = 0;      // one virtual page: a screenful minus one line of overlap
+        let _scrollMax = 0;         // last reachable scrollTop
+        let _scrollPad = SIDE_PADDING;
+        let _scrollTextH = 0;       // book height the numbers above were computed for
+        let _scrollFrozen = true;   // layout in flux: ignore scroll events until re-rendered
+        let _scrollExpected = 0;    // where WE last put scrollTop; anything else is the reader
+        let _scrollMoved = false;   // the reader moved since the position was last recorded
+        let _scrollUserAt = 0;      // when the reader last moved it (tells a tap from a fling stop)
+        let _scrollAnim = null;     // {target, raf} while a tap glides one screen
+        let _scrollRaf = 0, _scrollSettleTimer = null, _scrollObserver = null, _scrollRemeasure = null;
+        let _anchorEls = [];
+
+        function _scrollEl() { return document.getElementById('epub-viewport'); }
+        function _scrollAtEnd() { return _scrollEl().scrollTop >= _scrollMax - 2; }
+
+        // Client rect → {top, bottom} down the book. Flip-180 rotates the body, which
+        // turns client rects upside down.
+        function _bookBox(rect) {
+            const c = document.getElementById('epub-content').getBoundingClientRect();
+            const top = flip180Pref ? c.bottom - rect.bottom : rect.top - c.top;
+            return { top, bottom: top + rect.height };
+        }
+        function _anchorBox(el) {
+            // Suppressed ornaments are display:none and have no box.
+            return el && el.getClientRects().length ? _bookBox(el.getBoundingClientRect()) : null;
+        }
+        // Binary search: index of the first anchor whose box passes `test`, or -1.
+        // Anchors run down the book in order, so ~14 measurements cover any book.
+        function _firstAnchorWhere(test) {
+            let lo = 0, hi = _anchorEls.length, best = -1;
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                let m = mid, box = null;
+                while (m < hi && !(box = _anchorBox(_anchorEls[m]))) m++;
+                if (m === hi) { hi = mid; continue; }
+                if (test(box)) { best = m; hi = mid; } else lo = m + 1;
+            }
+            return best;
+        }
+        function _textNodesOf(el) {
+            const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null), out = [];
+            let n, at = 0;
+            while ((n = w.nextNode())) { out.push({ n, at }); at += n.length; }
+            return { nodes: out, length: at };
+        }
+        // Box of the character at `off`, or of the next one that is actually drawn
+        // (collapsed whitespace has no box).
+        function _charBox(text, off) {
+            for (let k = off; k < Math.min(text.length, off + 200); k++) {
+                const t = text.nodes.find(x => k >= x.at && k < x.at + x.n.length);
+                if (!t) return null;
+                const r = document.createRange();
+                r.setStart(t.n, k - t.at); r.setEnd(t.n, k - t.at + 1);
+                const rect = r.getClientRects()[0];
+                if (rect && rect.height) return _bookBox(rect);
+            }
+            return null;
+        }
+
+        // The line at the top of the screen as {anchor, offset}. A line more than half
+        // hidden counts as gone. Measures the text itself, so an open panel can't blind it.
+        function _scrollFine() {
+            if (!_scrollStride || !_anchorEls.length) return null;
+            const s = _scrollEl().scrollTop;
+            const i = _firstAnchorWhere(b => b.bottom > s + 12);
+            if (i < 0) return null;
+            const el = _anchorEls[i], anchor = Number(el.dataset.anchor);
+            const text = _textNodesOf(el);
+            if (_anchorBox(el).top >= s - 2 || !text.length) return { anchor, offset: 0 };
+            let lo = 0, hi = text.length;
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                const b = _charBox(text, mid);
+                if (!b || (b.top + b.bottom) / 2 > s) hi = mid; else lo = mid + 1;
+            }
+            return { anchor, offset: lo >= text.length ? 0 : lo };
+        }
+        // First paragraph that BEGINS on screen, else the one filling it: the same rule
+        // paged mode uses for the paragraph index it saves.
+        function _scrollFirstAnchor() {
+            if (!_scrollStride || !_anchorEls.length) return null;
+            const s = _scrollEl().scrollTop;
+            const i = _firstAnchorWhere(b => b.top >= s - 2);
+            if (i >= 0 && _anchorBox(_anchorEls[i]).top < s + _scrollViewH) return Number(_anchorEls[i].dataset.anchor);
+            const fine = _scrollFine();
+            return fine ? fine.anchor : null;
+        }
+        // y of a paragraph index or {anchor, offset}; null when it isn't in the book.
+        function _anchorY(target) {
+            const fine = (target && typeof target === 'object') ? target : { anchor: target, offset: 0 };
+            let i = Number(fine.anchor);
+            if (fine.anchor == null || !_anchorEls[i]) return null;
+            if (fine.offset > 0) {
+                const b = _charBox(_textNodesOf(_anchorEls[i]), fine.offset);
+                if (b) return Math.max(0, b.top);
+            }
+            let box = null;
+            while (i < _anchorEls.length && !(box = _anchorBox(_anchorEls[i]))) i++;
+            return box ? Math.max(0, box.top) : null;
+        }
+        // 2px of slack absorbs scrollTop snapping to device pixels.
+        function _pageAtY(y) {
+            return Math.min(totalPages - 1, Math.max(0, Math.floor((y + 2) / _scrollStride)));
+        }
+        function _scrollPageFor(target) {
+            const y = _scrollStride ? _anchorY(target) : null;
+            return y == null ? null : _pageAtY(y);
+        }
+
+        // Has the reader got to this chapter? Scroll mode goes by the heading itself: a
+        // virtual page can hold the end of one chapter and the start of the next.
+        function _chapterStarted(cs) {
+            if (!scrollMode) return cs.page <= currentEpubPage;
+            return cs.y <= _scrollEl().scrollTop + (_scrollAtEnd() ? _scrollViewH : 4);
+        }
+        // Page index one past a chapter, given the entry after it.
+        function _chapterEndPage(next) {
+            if (!next) return totalPages;
+            return scrollMode ? Math.max(1, Math.ceil(next.y / _scrollStride)) : next.page;
+        }
+
+        // Book height → virtual pages. The bottom padding is exactly what lets the last
+        // virtual page scroll to the top.
+        function _measureScroll(content) {
+            const lineH = parseFloat(getComputedStyle(content).lineHeight) || 28;
+            _scrollTextH  = content.offsetHeight - (parseFloat(content.style.paddingBottom) || 0);
+            _scrollStride = Math.max(1, Math.floor(_scrollViewH - lineH));
+            totalPages    = Math.max(1, Math.ceil((_scrollTextH - lineH) / _scrollStride));
+            _scrollMax    = (totalPages - 1) * _scrollStride;
+            content.style.paddingBottom = Math.max(0, _scrollMax + _scrollViewH - _scrollTextH) + 'px';
+        }
+
+        // Scroll mode's half of calculatePages(). `pos` is the position to restore.
+        function _layoutScroll(content, viewport, vpHeight, pos) {
+            _scrollFrozen = true;
+            _cancelScrollAnim();
+            currentColumnCount = 1;
+            clearDualPageChapterBreaks();
+            _scrollViewH = Math.max(120, vpHeight - SCROLL_TOP - SCROLL_BOTTOM);
+            _scrollPad   = Math.max(SIDE_PADDING, Math.floor((pageWidth - SCROLL_MAX_TEXT) / 2));
+            viewport.style.width  = pageWidth + 'px';
+            viewport.style.height = _scrollViewH + 'px';
+            Object.assign(content.style, {
+                width: pageWidth + 'px', height: 'auto',
+                columnWidth: 'auto', columnCount: 'auto',
+                paddingLeft: _scrollPad + 'px', paddingRight: _scrollPad + 'px',
+                paddingBottom: '0px',         // _measureScroll() sets the real one
+                transition: 'none', transform: 'none'
+            });
+            setTimeout(() => {
+                if (!scrollMode) return;      // switched back before this ran
+                _anchorEls = Array.from(content.querySelectorAll('[data-anchor]'));
+                _measureScroll(content);
+                let y = null;
+                if (pos.fineAnchor) y = _anchorY(pos.fineAnchor);
+                if (y == null && pos.anchorIdx != null) y = _anchorY(pos.anchorIdx);
+                if (y == null) y = pos.prevProgress * totalPages * _scrollStride;
+                currentEpubPage = _pageAtY(y);
+                viewport.scrollTop = y;       // chapter lookups below read the position
+                refreshBookmarkPageMap();
+                buildChapterStarts();
+                renderEpubPage(false, y);
+                // Keep the ORIGINAL line, so a run of font changes can't creep.
+                if (pos.fineAnchor) _lastRenderedAnchor = pos.fineAnchor;
+                document.getElementById('page-progress').style.display = 'flex';
+                _watchScroll(content, viewport);
+            }, 50);
+        }
+
+        function _watchScroll(content, viewport) {
+            if (viewport._scrollWired) return;
+            viewport._scrollWired = true;
+            viewport.addEventListener('scroll', () => {
+                if (!scrollMode || _scrollFrozen || _scrollRaf) return;
+                _scrollRaf = requestAnimationFrame(() => { _scrollRaf = 0; _onScrollFrame(); });
+            }, { passive: true });
+            viewport.addEventListener('touchmove', () => _cancelScrollAnim(), { passive: true });
+            viewport.addEventListener('wheel',     () => _cancelScrollAnim(), { passive: true });
+            // Late images and web fonts change the book's height after layout. The browser
+            // holds the text still by itself; only the page counts need redoing.
+            _scrollObserver = new ResizeObserver(() => {
+                if (!scrollMode || _scrollFrozen) return;
+                clearTimeout(_scrollRemeasure);
+                _scrollRemeasure = setTimeout(() => {
+                    if (!scrollMode || _scrollFrozen) return;
+                    const h = content.offsetHeight - (parseFloat(content.style.paddingBottom) || 0);
+                    if (Math.abs(h - _scrollTextH) < 2) return;
+                    _pageStartMs = null;      // page geometry changed: drop the in-flight sample
+                    _measureScroll(content);
+                    currentEpubPage = _pageAtY(viewport.scrollTop);
+                    _scrollExpected = viewport.scrollTop;
+                    refreshBookmarkPageMap();
+                    buildChapterStarts();
+                    _onPageTurn();
+                    updateProgress();
+                    updateBookmarkIndicator();
+                }, 300);
+            });
+            _scrollObserver.observe(content);
+        }
+
+        function _onScrollFrame() {
+            if (!scrollMode || _scrollFrozen) return;
+            const top = _scrollEl().scrollTop;
+            if (!_scrollAnim && Math.abs(top - _scrollExpected) > 2) {
+                _scrollExpected = top;
+                _scrollMoved = true;
+                _userNavigated = true;
+                _scrollUserAt = performance.now();
+                // The highlight popup and handles sit at fixed screen spots, so they'd be
+                // left behind. Following the text is the next step (#458).
+                const popup = document.getElementById('hl-popup');
+                if (popup && popup.style.display !== 'none' && !_draggingHandle) hideHLPopup();
+            }
+            // Going back needs 15% of a page past the boundary, so hovering on one
+            // doesn't count as turning the page over and over.
+            const raw = _pageAtY(top);
+            if (raw > currentEpubPage
+                || (raw < currentEpubPage && top < (currentEpubPage - 0.15) * _scrollStride)) {
+                currentEpubPage = raw;
+                _onPageTurn();
+                updateProgress(false);
+                updateBookmarkIndicator();
+                resetAutoBookmarkTimer();
+            }
+            clearTimeout(_scrollSettleTimer);
+            _scrollSettleTimer = setTimeout(_onScrollSettled, 150);
+        }
+        function _onScrollSettled() {
+            if (!scrollMode || _scrollFrozen || _scrollAnim || !_scrollMoved) return;
+            _scrollMoved = false;
+            _lastRenderedAnchor = _scrollFine() ?? _scrollFirstAnchor();
+            updateProgress();                 // also saves the position
+            updateBookmarkIndicator();
+        }
+
+        function _cancelScrollAnim() {
+            if (!_scrollAnim) return;
+            cancelAnimationFrame(_scrollAnim.raf);
+            _scrollAnim = null;
+        }
+        // Glide one screen up or down. A second tap mid-glide adds another full screen.
+        function _scrollByPage(dir) {
+            if (_scrollFrozen || !_scrollStride) return;
+            const el = _scrollEl();
+            const from = el.scrollTop;
+            const base = _scrollAnim ? _scrollAnim.target : from;
+            const target = Math.min(_scrollMax, Math.max(0, base + dir * _scrollStride));
+            _cancelScrollAnim();
+            if (Math.abs(target - from) < 2) return;
+            _scrollMoved = true;
+            const t0 = performance.now(), MS = 240;
+            const anim = _scrollAnim = { target, raf: 0 };
+            const step = (now) => {
+                if (_scrollAnim !== anim) return;
+                if (_scrollFrozen) { _scrollAnim = null; return; }
+                const k = Math.min(1, Math.max(0, (now - t0) / MS));
+                el.scrollTop = from + (target - from) * (1 - Math.pow(1 - k, 3));
+                _scrollExpected = el.scrollTop;
+                if (k < 1) { anim.raf = requestAnimationFrame(step); return; }
+                _scrollAnim = null;
+                _onScrollFrame();
+            };
+            anim.raf = requestAnimationFrame(step);
+        }
+
+        function updateScrollModeButtons() {
+            const g = document.getElementById('reading-mode-group');
+            if (g) g.style.display = (scrollOffered && format.toLowerCase() === 'epub') ? '' : 'none';
+            document.getElementById('mode-pages')?.classList.toggle('active', !scrollMode);
+            document.getElementById('mode-scroll')?.classList.toggle('active', scrollMode);
+        }
+        function setScrollMode(on) {
+            if (!!on === scrollMode) return;
+            const anchor = captureReadingAnchor();   // before the layout changes
+            _scrollFrozen = true;
+            _cancelScrollAnim();
+            hideHLPopup();
+            scrollMode = !!on;
+            try { localStorage.setItem(SCROLL_MODE_KEY, scrollMode ? '1' : '0'); } catch (e) {}
+            updateScrollModeButtons();
+            updateDualPageButton();
+            const content = document.getElementById('epub-content');
+            if (content) content.style.visibility = 'hidden';   // renderEpubPage() shows it again
+            calculatePages(true, anchor);
         }
 
         // calculatePages(preserveProgress, presetAnchor)
@@ -3324,6 +3685,8 @@
                 const saved = loadReadingState();
                 if (saved) {
                     if (typeof saved.anchor === 'number') anchorIdx = saved.anchor;
+                    // Exact line, written by scroll mode only.
+                    if (saved.fine && typeof saved.fine.anchor === 'number') fineAnchor = saved.fine;
                     if (typeof saved.page === 'number')   directPage = saved.page;
                     if (typeof saved.progress === 'number') prevProgress = saved.progress;
                     console.log('📌 Restoring reading position:', saved);
@@ -3340,6 +3703,14 @@
             // resizes that don't actually change the viewport (#113).
             _lastPaginatedW = pageWidth;
             _lastPaginatedH = vpHeight;
+
+            document.body.classList.toggle('scroll-mode', scrollMode);
+            if (scrollMode) {
+                _layoutScroll(content, viewport, vpHeight, { fineAnchor, anchorIdx, prevProgress });
+                return;
+            }
+            viewport.scrollTop = 0;             // undo scroll mode's leftovers
+            content.style.paddingBottom = '';
 
             // Make the viewport and content exactly one viewport wide so transforms
             // align pixel-for-pixel with the column stride.
@@ -3387,6 +3758,7 @@
             content.offsetHeight;
 
             setTimeout(() => {
+                if (scrollMode) return;       // switched to scroll before this ran
                 // Push chapter starts onto fresh spreads (dual-page only) BEFORE
                 // measuring, so totalPages and every anchor→page lookup below
                 // reflect the spacer-adjusted layout. Single-page just clears.
@@ -3439,6 +3811,8 @@
                 refreshBookmarkPageMap();
                 buildChapterStarts();
                 renderEpubPage();
+                // Keep the ORIGINAL line, so a run of font changes can't creep.
+                if (fineAnchor) _lastRenderedAnchor = fineAnchor;
                 document.getElementById('page-progress').style.display = 'flex';
             }, 50);
         }
@@ -3619,9 +3993,11 @@
         // translateX across all the intermediate pages, which the user sees
         // as a fast scroll through the book. Defaulting to no-animate fixes
         // that without changing the swipe feel.
-        function renderEpubPage(animated = false) {
+        // `y` (scroll mode only) is the exact spot to show; without it, the top of the
+        // current virtual page.
+        function renderEpubPage(animated = false, y = null) {
             const content = document.getElementById('epub-content');
-            if (!content || !columnStride) return;
+            if (!content || !(scrollMode ? _scrollStride : columnStride)) return;
 
             // Flip visibility on first paint to avoid "page 0 flash" before
             // the initial bookmark transform is applied.
@@ -3640,7 +4016,17 @@
             // Shift by exactly one viewport-width per page so the column we land
             // on sits in the same centered band as page 1.
             const offset = -(currentEpubPage * columnStride);
-            content.style.transform = `translateX(${offset}px)`;
+            if (scrollMode) {
+                const el = _scrollEl();
+                _cancelScrollAnim();
+                el.scrollTop = Math.min(_scrollMax, y != null ? y : currentEpubPage * _scrollStride);
+                _scrollExpected = el.scrollTop;
+                _scrollMoved = false;
+                _scrollFrozen = false;
+                currentEpubPage = _pageAtY(el.scrollTop);
+            } else {
+                content.style.transform = `translateX(${offset}px)`;
+            }
             // Restore visibility — scheduleRepaginate() hides #epub-content
             // on resize to mask the brief window where it sits at the stale
             // translateX inside an already-reflowed viewport. This is the
@@ -3688,8 +4074,25 @@
             // Fine anchor preferred (character-precise, survives mid-paragraph
             // reflow). Falls back to integer paragraph anchor if caretRangeFromPoint
             // isn't available or returns no hit (e.g. blank column on last page).
-            _lastRenderedAnchor = captureFineAnchor() ?? captureFirstVisibleAnchor();
+            if (animated) {
+                // Mid-slide the hit test still sees the OLD page, so take the paragraph
+                // now and the exact line once the 0.3s slide is done.
+                _lastRenderedAnchor = captureFirstVisibleAnchor();
+                clearTimeout(_fineAfterSlide);
+                const page = currentEpubPage;
+                _fineAfterSlide = setTimeout(() => {
+                    if (scrollMode || page !== currentEpubPage || content.style.visibility === 'hidden') return;
+                    // A resize is pending: columnStride no longer matches the screen.
+                    const vv = window.visualViewport;
+                    if (Math.round((vv && vv.width) || window.innerWidth) !== _lastPaginatedW) return;
+                    _lastRenderedAnchor = captureFineAnchor() ?? _lastRenderedAnchor;
+                }, 350);
+            } else {
+                clearTimeout(_fineAfterSlide);
+                _lastRenderedAnchor = captureFineAnchor() ?? captureFirstVisibleAnchor();
+            }
         }
+        let _fineAfterSlide = null;
 
         // Flatten tocTree (hierarchical TOC parsed from nav.xhtml / toc.ncx)
         // in reading order, recording each item's depth so updateProgress()
@@ -3709,7 +4112,7 @@
                 for (const n of nodes || []) {
                     if (typeof n.anchor === 'number') {
                         const p = findPageForAnchor(n.anchor);
-                        if (p != null) flat.push({ title: n.title, page: p, depth });
+                        if (p != null) flat.push({ title: n.title, page: p, depth, y: scrollMode ? _anchorY(n.anchor) : 0 });
                     }
                     if (n.children && n.children.length) walk(n.children, depth + 1);
                 }
@@ -3723,17 +4126,20 @@
                     if (typeof item.anchor !== 'number') continue;
                     const p = findPageForAnchor(item.anchor);
                     if (p == null) continue;
-                    flat.push({ title: item.title, page: p, depth: (item.level || 1) - 1 });
+                    flat.push({ title: item.title, page: p, depth: (item.level || 1) - 1,
+                                y: scrollMode ? _anchorY(item.anchor) : 0 });
                 }
             }
             // Sort by page asc, depth desc (deeper wins on same page).
-            flat.sort((a, b) => a.page - b.page || b.depth - a.depth);
+            // Scroll mode goes by exact position: y is 0 throughout in paged mode.
+            flat.sort((a, b) => a.y - b.y || a.page - b.page || b.depth - a.depth);
             // Deduplicate by page — the first entry per page already wins
             // because of the depth sort above.
             chapterStarts = [];
             let last = -1;
             for (const s of flat) {
-                if (s.page !== last) { chapterStarts.push(s); last = s.page; }
+                const key = scrollMode ? s.y : s.page;
+                if (key !== last) { chapterStarts.push(s); last = key; }
             }
             maybeDetectContentBounds();   // #359 (no-op until the book meta has loaded)
         }
@@ -3829,7 +4235,7 @@
             }
         }
 
-        function updateProgress() {
+        function updateProgress(save = true) {
             const pageNum  = currentEpubPage + 1;
             const rawFrac  = totalPages > 0 ? pageNum / totalPages : 0;
             // #10: displayed % is STORY-relative — skips front/back matter via the book's
@@ -3855,16 +4261,17 @@
                 // Last chapter that starts on or before the current page.
                 let idx = 0;
                 for (let i = 0; i < chapterStarts.length; i++) {
-                    if (chapterStarts[i].page <= currentEpubPage) idx = i;
+                    if (_chapterStarted(chapterStarts[i])) idx = i;
                     else break;
                 }
                 const cur   = chapterStarts[idx];
                 const next  = chapterStarts[idx + 1];
                 chTitle     = cur.title;
                 const chStart = cur.page;
-                const chEnd   = next ? next.page : totalPages;
+                const chEnd   = _chapterEndPage(next);
                 const chTotal = Math.max(1, chEnd - chStart);
-                const chPage  = currentEpubPage - chStart + 1;
+                let chPage    = currentEpubPage - chStart + 1;
+                if (scrollMode) chPage = Math.min(chTotal, Math.max(1, chPage));
                 const chPct   = (chPage / chTotal * 100).toFixed(1);
                 chText = `${chPage}/${chTotal} ${chPct}%`;
                 // Stamp the cross-format resume anchor (#25): 0-based fraction
@@ -3872,7 +4279,10 @@
                 _curChapterTitle = chTitle;
                 _curChapterFraction = Math.max(0, Math.min(1, (currentEpubPage - chStart) / chTotal));
                 // End-of-chapter summary nudge: last page of this chapter.
-                updateChapterEndAffordance(chTitle, currentEpubPage >= chEnd - 1);
+                // In scroll mode: the chapter's end is on screen.
+                updateChapterEndAffordance(chTitle, scrollMode
+                    ? (next ? next.y <= _scrollEl().scrollTop + _scrollViewH : _scrollAtEnd())
+                    : currentEpubPage >= chEnd - 1);
             } else {
                 _curChapterTitle = '';
                 _curChapterFraction = 0;
@@ -3884,7 +4294,7 @@
             if (titleEl) titleEl.textContent = chTitle;
 
             updateReadingSpeedUI();
-            saveReadingState();
+            if (save) saveReadingState();
         }
 
         // ---------- Font-size changes (slider + +/- buttons) ----------
@@ -3907,6 +4317,7 @@
         const FONT_SETTLE_MS = 120;
 
         function scheduleFontReflow() {
+            _scrollFrozen = true;   // until calculatePages() has restored the line
             if (fontChangeTimer) clearTimeout(fontChangeTimer);
             fontChangeTimer = setTimeout(() => {
                 fontChangeTimer = null;
@@ -3928,7 +4339,7 @@
             // Button-driven (single discrete step) — capture immediately,
             // then route through the debouncer so rapid taps still coalesce.
             if (fontChangeAnchor == null) {
-                fontChangeAnchor = captureFineAnchor() ?? captureFirstVisibleAnchor();
+                fontChangeAnchor = captureReadingAnchor();
             }
             fontSize = Math.max(12, Math.min(32, fontSize + delta));
             document.getElementById('font-slider').value = fontSize;
@@ -3944,7 +4355,7 @@
             // subsequent tick reuses that captured anchor so the user's
             // visible position survives the whole drag.
             if (fontChangeAnchor == null) {
-                fontChangeAnchor = captureFineAnchor() ?? captureFirstVisibleAnchor();
+                fontChangeAnchor = captureReadingAnchor();
             }
             fontSize = parseInt(size);
             const label = document.getElementById('font-size-label');
@@ -3996,6 +4407,7 @@
                     chapterFraction: _curChapterFraction,
                     ts: Date.now()
                 };
+                if (scrollMode) state.fine = _scrollFine();   // exact line (this device only)
                 localStorage.setItem(STATE_KEY, JSON.stringify(state));
                 // #379: keep Home's offline Currently Reading card ('gr:wip', same
                 // origin) in step so it shows this position with no server.
@@ -4169,11 +4581,11 @@
                 if (chapterStarts && chapterStarts.length > 0) {
                     let idx = 0;
                     for (let i = 0; i < chapterStarts.length; i++) {
-                        if (chapterStarts[i].page <= currentEpubPage) idx = i;
+                        if (_chapterStarted(chapterStarts[i])) idx = i;
                         else break;
                     }
                     const next  = chapterStarts[idx + 1];
-                    const chEnd = next ? next.page : totalPages;
+                    const chEnd = _chapterEndPage(next);
                     _pageStartChRemainSec = Math.max(0, chEnd - currentEpubPage) * avgSec;
                 } else {
                     _pageStartChRemainSec = null;
@@ -4326,11 +4738,11 @@
                 // its full avg time rather than 0:00.
                 let idx = 0;
                 for (let i = 0; i < chapterStarts.length; i++) {
-                    if (chapterStarts[i].page <= currentEpubPage) idx = i;
+                    if (_chapterStarted(chapterStarts[i])) idx = i;
                     else break;
                 }
                 const next  = chapterStarts[idx + 1];
-                const chEnd = next ? next.page : totalPages;
+                const chEnd = _chapterEndPage(next);
                 chRemain = Math.max(0, chEnd - currentEpubPage) * avgSec;
             }
 
@@ -4589,8 +5001,7 @@
                 if (typeof st.anchor !== 'number') return;
                 const p = findPageForAnchor(st.anchor);
                 if (p == null || p === currentEpubPage) return;
-                currentEpubPage = Math.min(totalPages - 1, Math.max(0, p));
-                renderEpubPage();
+                jumpToPage(p, st.anchor);
                 console.log('☁️  Applied newer server position after paint → page', currentEpubPage + 1);
             } catch (_) {}
         }
@@ -4846,9 +5257,26 @@
             }
         }
 
+        // Scroll mode: the ribbon is about what's on screen, not a virtual page's fixed
+        // slice, so file every visible bookmark under the current page.
+        function _mapVisibleBookmarks() {
+            if (!_scrollStride) return;
+            const s = _scrollEl().scrollTop, e = s + _scrollViewH;
+            const visible = list => {
+                const ids = list.filter(bm => {
+                    const b = _anchorBox(_anchorEls[Number(bm.anchor)]);
+                    return b && ((b.top >= s - 2 && b.top < e) || (b.top < s && b.bottom >= e));
+                }).map(bm => bm.id);
+                return new Map(ids.length ? [[currentEpubPage, ids]] : []);
+            };
+            bookmarkPageIds     = visible(bookmarks);
+            autoBookmarkPageIds = visible(autoBookmarks);
+        }
+
         function updateBookmarkIndicator() {
             const ind = document.getElementById('bookmark-corner');
             if (!ind) return;
+            if (scrollMode) _mapVisibleBookmarks();
             const manualIds = bookmarkPageIds.get(currentEpubPage);
             const autoIds   = autoBookmarkPageIds.get(currentEpubPage);
             if (manualIds && manualIds.length > 0) ind.classList.add('bookmarked');
@@ -5365,7 +5793,7 @@
             try { localStorage.setItem(HYPHEN_KEY, on ? '1' : '0'); } catch (e) {}
             updateHyphenButtons();
             // Hyphenation changes line breaks → must re-paginate.
-            if (fontChangeAnchor == null) fontChangeAnchor = captureFineAnchor() ?? captureFirstVisibleAnchor();
+            if (fontChangeAnchor == null) fontChangeAnchor = captureReadingAnchor();
             applyReaderPrefs();
             scheduleFontReflow();
         }
@@ -5380,7 +5808,7 @@
             fontFamilyPref = value;
             try { localStorage.setItem(FFAMILY_KEY, value); } catch (e) {}
             // Font change definitely re-flows.
-            if (fontChangeAnchor == null) fontChangeAnchor = captureFineAnchor() ?? captureFirstVisibleAnchor();
+            if (fontChangeAnchor == null) fontChangeAnchor = captureReadingAnchor();
             applyReaderPrefs();
             scheduleFontReflow();
         }
@@ -5878,6 +6306,7 @@
 
         // Visible column the screen x falls in, and its text box edges.
         function _columnAtX(x) {
+            if (scrollMode) return { k: 0, left: _scrollPad, right: pageWidth - _scrollPad };
             const cc = currentColumnCount || 1;
             const slot = (pageWidth || window.innerWidth) / cc;
             const k = Math.max(0, Math.min(cc - 1, Math.floor(x / slot)));
@@ -6233,7 +6662,7 @@
             if (!chapterStarts || !chapterStarts.length) return '';
             let idx = 0;
             for (let i = 0; i < chapterStarts.length; i++) {
-                if (chapterStarts[i].page <= currentEpubPage) idx = i;
+                if (_chapterStarted(chapterStarts[i])) idx = i;
                 else break;
             }
             return chapterStarts[idx].title || '';
@@ -7127,8 +7556,9 @@
                     e.preventDefault();
                     e.stopPropagation();
                     if (/^(https?:|mailto:|tel:)/i.test(href)) return;  // inert
-                    const page = resolveInBookHref(href, a);
-                    if (page != null) jumpToPage(page);
+                    const anchor = resolveInBookHref(href, a);
+                    const page = findPageForAnchor(anchor);
+                    if (page != null) jumpToPage(page, anchor);
                 }, true);
             }
             // Wire the custom drag handles. pointerdown is all we need here;
@@ -7340,18 +7770,18 @@
             b.classList.toggle('active', isDualPage);
             // Greyed out + non-interactive when fold is closed: dual-page is
             // physically impractical on the narrow cover screen.
-            b.classList.toggle('disabled', !isFoldOpen());
+            b.classList.toggle('disabled', !isFoldOpen() || scrollMode);   // scroll is one column
         }
 
         function toggleDualPage() {
             // Toggle is a no-op when fold is closed — the button is also
             // visually disabled, but be defensive in case it's tapped via a11y.
-            if (!isFoldOpen()) return;
+            if (!isFoldOpen() || scrollMode) return;
             // Capture BEFORE re-paginating. calculatePages() reflows the DOM
             // (column geometry changes, chapter spacers get re-applied);
             // capturing after would read element rects against a layout that no
             // longer matches the columnStride we pair them with.
-            const preset = captureFineAnchor() ?? captureFirstVisibleAnchor();
+            const preset = captureReadingAnchor();
             dualPagePref = !dualPagePref;
             isDualPage = dualPagePref; // fold is open, so effective == pref
             document.body.classList.toggle('dual-page', isDualPage);
@@ -7418,6 +7848,7 @@
             // translateX is in effect. EPUB only — PDFs use a different
             // element and never hit this path.
             if (format.toLowerCase() === 'epub') {
+                _scrollFrozen = true;
                 const content = document.getElementById('epub-content');
                 if (content) content.style.visibility = 'hidden';
             }
@@ -7447,6 +7878,7 @@
         function prevPage() {
             console.log('⏪ prevPage called, current:', currentEpubPage, 'total:', totalPages);
             _userNavigated = true;
+            if (scrollMode) { _scrollByPage(-1); return; }
 
             if (format.toLowerCase() === 'epub' && totalPages > 0) {
                 if (currentEpubPage > 0) {
@@ -7464,6 +7896,7 @@
         function nextPage() {
             console.log('⏩ nextPage called, current:', currentEpubPage, 'total:', totalPages);
             _userNavigated = true;
+            if (scrollMode) { _scrollByPage(1); return; }
 
             if (format.toLowerCase() === 'epub' && totalPages > 0) {
                 if (currentEpubPage < totalPages - 1) {
@@ -7864,8 +8297,7 @@
                 return null;
             }
             const anchor = anchorFor(target);
-            if (anchor == null || isNaN(anchor)) return null;
-            return findPageForAnchor(anchor);
+            return (anchor == null || isNaN(anchor)) ? null : anchor;
         }
 
         // ---- TOC tree UI -------------------------------------------------------
@@ -7880,8 +8312,7 @@
                 page = findPageForAnchor(item.anchor);
             }
             if (page != null) {
-                currentEpubPage = Math.min(totalPages - 1, Math.max(0, page));
-                renderEpubPage();
+                jumpToPage(page, item.anchor);
             } else {
                 console.warn('TOC: could not resolve page for', item);
             }
@@ -8042,7 +8473,7 @@
                     primary:  snippet,
                     secondary: parts.join(' \u00B7 ') || '\u2014',
                     note: bm.note,
-                    onOpen:   () => { if (page != null) jumpToPage(page); },
+                    onOpen:   () => { if (page != null) jumpToPage(page, bm.anchor); },
                     onDelete: () => deleteFn(bm.id),
                     onEditNote: () => openNoteEditor(bm.note || '', async (v) => {
                         if (await saveBookmarkNote(bm.id, v)) { bm.note = v; openBookmarksList(); }
@@ -8100,7 +8531,7 @@
                     body.appendChild(buildNavRow({
                         primary: snippet,
                         secondary: page != null ? `Page ${page + 1} / ${totalPages}` : '\u2014',
-                        onOpen:   () => { if (page != null) jumpToPage(page); },
+                        onOpen:   () => { if (page != null) jumpToPage(page, { anchor: hl.anchor, offset: hl.offset || 0 }); },
                         onDelete: () => deleteHighlightFromList(hl.id),
                     }));
                 }
@@ -8211,9 +8642,11 @@
         function escapeHtml(s) {
             return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
         }
-        function jumpToPage(page) {
+        // `target` (paragraph index or {anchor, offset}) puts that exact line at the top
+        // in scroll mode; paged mode only needs the page.
+        function jumpToPage(page, target = null) {
             currentEpubPage = Math.min(totalPages - 1, Math.max(0, page));
-            renderEpubPage();
+            renderEpubPage(false, scrollMode && target != null ? _anchorY(target) : null);
         }
 
         // ---- In-book search ------------------------------------------------
@@ -8432,7 +8865,7 @@
             const page = findPageForFineAnchor({ anchor: anchor, offset: rawStart });
             const target = (page != null) ? page : findPageForAnchor(anchor);
             if (target != null) {
-                jumpToPage(target);
+                jumpToPage(target, { anchor: anchor, offset: rawStart });
                 // Flash after a brief delay so the page transition completes first.
                 setTimeout(() => flashSearchHit(anchor, rawStart, rawEnd ?? rawStart + 1), 80);
             }
@@ -8651,7 +9084,7 @@
             const out = [];
             if (!bookSummaries || !chapterStarts || !chapterStarts.length) return out;
             for (const cs of chapterStarts) {
-                if (cs.page > currentEpubPage) break;
+                if (!_chapterStarted(cs)) break;
                 const sum = _summaryForTitle(cs.title);
                 if (sum) out.push({ title: cs.title, html: sum.html });
             }
@@ -8850,11 +9283,10 @@
             if (typeof anchor !== 'number' || isNaN(anchor)) return;
             const page = findPageForAnchor(anchor);
             if (page == null) return;
-            currentEpubPage = Math.min(totalPages - 1, Math.max(0, page));
             closeSummary();
             const controls = document.getElementById('reader-controls');
             if (controls && controls.classList.contains('visible')) toggleMenu();
-            renderEpubPage();
+            jumpToPage(page, anchor);
         }
 
         // Show/hide the floating end-of-chapter nudge. Called from updateProgress
@@ -8862,12 +9294,13 @@
         function updateChapterEndAffordance(chapterTitle, isLastPage) {
             const btn  = document.getElementById('chapter-end-summary');
             const mark = document.getElementById('chapter-end-mark');
+            // (The mark is skipped in scroll mode, where it would sit on top of text.)
             // On a chapter's last page: a tappable summary when this chapter has
             // one, otherwise the ✦✦✦ mark. Both are fixed-position, so neither
             // adds a page (#58).
             const hasSummary = !!bookSummaries && !!_summaryForTitle(chapterTitle);
             if (btn)  btn.style.display  = (isLastPage && hasSummary)  ? 'block' : 'none';
-            if (mark) mark.style.display = (isLastPage && !hasSummary) ? 'block' : 'none';
+            if (mark) mark.style.display = (isLastPage && !hasSummary && !scrollMode) ? 'block' : 'none';
         }
 
         function toggleTOC() {
@@ -8907,6 +9340,7 @@
             let touchStartY = 0;
             let touchEndX = 0;
             let touchEndY = 0;
+            let touchStartTop = 0, touchStopsRoll = false;   // scroll mode
 
             const viewport = document.getElementById('epub-viewport') || document.getElementById('reader-container');
 
@@ -8915,6 +9349,9 @@
             document.addEventListener('touchstart', (e) => {
                 touchStartX = e.changedTouches[0].screenX;
                 touchStartY = e.changedTouches[0].screenY;
+                // This finger may only be stopping a fling, which isn't a tap.
+                touchStartTop  = scrollMode ? viewport.scrollTop : 0;
+                touchStopsRoll = scrollMode && performance.now() - _scrollUserAt < 100;
             }, { passive: true });
 
             viewport.addEventListener('touchend', (e) => {
@@ -8951,6 +9388,10 @@
                 const diffY = touchStartY - touchEndY;
 
                 console.log('Touch detected:', diffX, diffY);
+
+                // Scroll mode: drags belong to the browser, only a still finger is a tap.
+                if (scrollMode && (touchStopsRoll || Math.abs(diffX) > 10 || Math.abs(diffY) > 10
+                        || (!_scrollAnim && Math.abs(viewport.scrollTop - touchStartTop) > 2))) return;
 
                 // When flipped 180°, invert the swipe and tap directions
                 const isFlipped = flip180Pref;
@@ -9114,6 +9555,7 @@
             updateHyphenButtons();
             updateFlip180Buttons();
             updateThemeButtons();
+            updateScrollModeButtons();
         }
 
         // Start (or coalesce) the reading session for this sitting (#57).
