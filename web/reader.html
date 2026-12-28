@@ -1571,6 +1571,27 @@
             </div>
         </div>
 
+        <!-- Page turning (#464). Swipes always work, both ways. -->
+        <div class="setting-group">
+            <span class="setting-label">Side taps</span>
+            <div class="setting-controls">
+                <div class="pill-toggle" id="tap-mode-pills">
+                    <button data-v="forward" onclick="setTapMode('forward')">Both forward</button>
+                    <button data-v="sides"   onclick="setTapMode('sides')">One back</button>
+                    <button data-v="off"     onclick="setTapMode('off')">Off</button>
+                </div>
+            </div>
+        </div>
+        <div class="setting-group">
+            <span class="setting-label">Page slide</span>
+            <div class="setting-controls">
+                <div class="pill-toggle" id="page-slide-pills">
+                    <button data-v="1" onclick="setPageSlide(true)">On</button>
+                    <button data-v="0" onclick="setPageSlide(false)">Off</button>
+                </div>
+            </div>
+        </div>
+
         <div class="setting-group">
             <span class="setting-label">Flip 180°</span>
             <div class="setting-controls">
@@ -3473,7 +3494,7 @@
             _cancelScrollAnim();
             if (Math.abs(target - from) < 2) return;
             _scrollMoved = true;
-            const t0 = performance.now(), MS = 240;
+            const t0 = performance.now(), MS = pageSlidePref ? 240 : 1;
             const anim = _scrollAnim = { target, raf: 0 };
             const step = (now) => {
                 if (_scrollAnim !== anim) return;
@@ -5811,6 +5832,33 @@
         }
         window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyReaderTheme);
 
+        // ---------- Page turning (#464) ----------
+        // Side taps: 'forward' = both sides go forward (swipe to go back), 'sides' = one
+        // side goes back (which one follows left-handed mode), 'off' = swipes only.
+        const TAP_MODE_KEY   = 'ereader.tapMode';
+        const PAGE_SLIDE_KEY = 'ereader.pageSlide';       // '1' | '0'
+        let tapModePref = 'forward', pageSlidePref = true;
+        try {
+            const v = localStorage.getItem(TAP_MODE_KEY);
+            if (v === 'sides' || v === 'off') tapModePref = v;
+            pageSlidePref = localStorage.getItem(PAGE_SLIDE_KEY) !== '0';
+        } catch (e) {}
+        function updatePageTurnButtons() {
+            const mark = (id, v) => document.querySelectorAll('#' + id + ' button')
+                .forEach(b => b.classList.toggle('active', b.dataset.v === v));
+            mark('tap-mode-pills', tapModePref);
+            mark('page-slide-pills', pageSlidePref ? '1' : '0');
+        }
+        function setTapMode(v) {
+            tapModePref = v;
+            try { localStorage.setItem(TAP_MODE_KEY, v); } catch (e) {}
+            updatePageTurnButtons();
+        }
+        function setPageSlide(on) {
+            pageSlidePref = !!on;
+            try { localStorage.setItem(PAGE_SLIDE_KEY, on ? '1' : '0'); } catch (e) {}
+            updatePageTurnButtons();
+        }
         function updateFlip180Buttons() {
             const on  = document.getElementById('flip-on');
             const off = document.getElementById('flip-off');
@@ -7986,7 +8034,7 @@
                 if (currentEpubPage > 0) {
                     currentEpubPage--;
                     console.log('📄 Going to page:', currentEpubPage + 1);
-                    renderEpubPage(true);
+                    renderEpubPage(pageSlidePref);
                 } else {
                     console.log('📗 Already at first page');
                 }
@@ -8004,7 +8052,7 @@
                 if (currentEpubPage < totalPages - 1) {
                     currentEpubPage++;
                     console.log('📄 Going to page:', currentEpubPage + 1);
-                    renderEpubPage(true);
+                    renderEpubPage(pageSlidePref);
                 } else {
                     console.log('📕 Already at last page');
                 }
@@ -9530,7 +9578,11 @@
                     // two cancel out. Swipes are unaffected.
                     const tapFlipped = isFlipped !== leftHandedPref;
 
-                    if (tapX < leftZone) {
+                    if (tapModePref === 'off') {
+                        // Swipes only (#464)
+                    } else if (tapModePref === 'forward') {
+                        if (tapX < leftZone || tapX > rightZone) nextPage();
+                    } else if (tapX < leftZone) {
                         // Physical left tap: prev in normal mode, next when flipped
                         // (because physical left appears as visual right when flipped)
                         console.log(tapFlipped ? 'Next page (tap left, reversed)' : 'Prev page (tap left)');
@@ -9668,6 +9720,7 @@
             updateFlip180Buttons();
             updateThemeButtons();
             updateScrollModeButtons();
+            updatePageTurnButtons();
         }
 
         // Start (or coalesce) the reading session for this sitting (#57).
