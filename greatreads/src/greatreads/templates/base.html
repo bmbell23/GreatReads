@@ -443,7 +443,28 @@
     </div>
 
 
-    <!-- Reading session screen: live timer + lamp; auto-pauses on screen lock (#40) -->
+    <!-- Reading session screen: live timer + lamp; auto-pauses on screen lock (#40).
+         .sess-locked (#473): controls hidden (space kept, so the timer doesn't jump)
+         and #sessLock swallows every touch except a hold on #sessUnlockBtn. -->
+    <style>
+        #sessLock { display: none; position: absolute; inset: 0; z-index: 3; touch-action: none; }
+        .sess-locked #sessLock { display: block; }
+        .sess-locked .sess-ctl { visibility: hidden; }
+        #sessLock, #sessLock * { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+        #sessUnlockBtn {
+            position: absolute; left: 50%; bottom: calc(40px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+            min-width: 240px; padding: 14px 24px; overflow: hidden; touch-action: none;
+            color: #ddd; background: rgba(60, 60, 60, .55); border: 1px solid rgba(255, 255, 255, .3);
+            border-radius: 999px; opacity: .55; transition: opacity .2s;
+        }
+        #sessUnlockBtn.hint, #sessUnlockBtn.holding { opacity: 1; }
+        #sessUnlockBtn .fill {
+            position: absolute; inset: 0; background: rgba(25, 135, 84, .85);
+            transform: scaleX(0); transform-origin: left; transition: transform .15s;
+        }
+        #sessUnlockBtn.holding .fill { transform: scaleX(1); transition: transform 1s linear; }
+        #sessUnlockBtn .label { position: relative; }
+    </style>
     <div class="modal fade" id="readingSessionModal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
         <div class="modal-dialog modal-fullscreen">
             <div class="modal-content">
@@ -451,22 +472,23 @@
                     <div class="text-muted mb-2" id="sessBookTitle"></div>
                     <div class="fw-bold mb-1" id="sessTimer" style="font-size:3.5rem; line-height:1;">0:00</div>
                     <div class="text-muted small mb-4" id="sessState">Reading…</div>
-                    <div class="d-flex flex-column gap-2" style="min-width:240px;">
+                    <div class="sess-ctl d-flex flex-column gap-2" style="min-width:240px;">
                         <button type="button" class="btn btn-lg btn-success d-none" id="sessResumeBtn"><i class="fas fa-play me-2"></i>Resume reading</button>
                         <button type="button" class="btn btn-lg btn-outline-secondary" id="sessPauseBtn"><i class="fas fa-pause me-2"></i>Pause</button>
                         <button type="button" class="btn btn-lg btn-primary" id="sessDoneBtn"><i class="fas fa-check me-2"></i>Done</button>
+                        <button type="button" class="btn btn-lg btn-outline-secondary" id="sessLockBtn"><i class="fas fa-lock me-2"></i>Lock touch</button>
                     </div>
                     <!-- Ambient music: auto-plays on start; track change enabled only when paused (#32) -->
-                    <div class="d-flex align-items-center gap-2 mt-4" style="min-width:240px;">
+                    <div class="sess-ctl d-flex align-items-center gap-2 mt-4" style="min-width:240px;">
                         <button type="button" class="btn btn-outline-secondary" id="sessAmbientBtn" title="Ambient music"><i class="fas fa-music"></i></button>
                         <select class="form-select form-select-sm" id="sessAmbientTrack" title="Pause reading to change the track"></select>
                     </div>
-                    <div class="text-muted" style="font-size:.72rem; margin-top:.35rem;">Pause to change the track</div>
+                    <div class="sess-ctl text-muted" style="font-size:.72rem; margin-top:.35rem;">Pause to change the track</div>
                     <audio id="sessAmbientAudio" loop preload="none"></audio>
                 </div>
                 <!-- Screen brightness slider, pinned to the bottom (#40). Sits ABOVE the
                      dim overlay (z-index) so it stays usable even when dimmed way down. -->
-                <div style="position:absolute; left:0; right:0; bottom:0; z-index:2; padding:14px 24px calc(14px + env(safe-area-inset-bottom));">
+                <div class="sess-ctl" style="position:absolute; left:0; right:0; bottom:0; z-index:2; padding:14px 24px calc(14px + env(safe-area-inset-bottom));">
                     <div class="d-flex align-items-center gap-2">
                         <i class="fas fa-sun text-muted" style="font-size:.8rem; opacity:.5;"></i>
                         <input type="range" class="form-range flex-grow-1" id="sessBright" min="1" max="100" value="100">
@@ -474,6 +496,9 @@
                     </div>
                 </div>
                 <div id="sessDim" style="position:absolute; inset:0; z-index:1; background:#000; opacity:0; pointer-events:none;"></div>
+                <div id="sessLock">
+                    <button type="button" id="sessUnlockBtn"><span class="fill"></span><span class="label"><i class="fas fa-lock me-2"></i>Hold to unlock</span></button>
+                </div>
             </div>
         </div>
     </div>
