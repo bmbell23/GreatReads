@@ -9,33 +9,36 @@
     .home-col { max-width: 720px; margin-left: auto; margin-right: auto; }
     /* Daily per-format goal bars (#76). golden-shimmer is defined globally in
        static/css/style.css (reused from the gold completion glow). */
+    #daily-goals { isolation: isolate; }   /* keeps the glow's z-index:-1 inside the card */
     .dg-track { position: relative; flex: 1; height: 15px; background: var(--gr-fill-2); border-radius: 8px; }
-    .dg-fill  { position: absolute; left: 0; top: 0; height: 100%; border-radius: 8px; transition: width .4s ease; }
+    .dg-fill  { position: absolute; left: 0; top: 0; height: 100%; border-radius: 8px 2px 2px 8px; }
+    .dg-glow + .dg-fill { border-radius: 8px; }   /* part-filled ends stay square so a split digit isn't lost in the corner */
     /* Completed bars keep their format color; a warm amber glow behind (own
-       keyframe, less yellow than the shared golden-shimmer; #81). */
+       keyframe, less yellow than the shared golden-shimmer; #81). It is its own
+       layer behind EVERY bar, so it can't tint a neighbour's numbers (#478). */
     @keyframes dg-glow {
         0%   { box-shadow: 0 0 12px rgba(240, 160, 25, 0.8); }
         100% { box-shadow: 0 0 22px rgba(240, 160, 25, 1), 0 0 32px rgba(240, 160, 25, 0.6); }
     }
-    .dg-fill-complete {
+    .dg-glow {
+        position: absolute; inset: 0; z-index: -1; border-radius: 8px;
         box-shadow: 0 0 14px rgba(240, 160, 25, 0.9);
         animation: dg-glow 2s ease-in-out infinite alternate;
     }
+    /* The numbers are drawn twice, each copy clipped at the fill's edge: ink over
+       the empty track, --dg-on over the fill. No outline: at this size a 1px
+       text-shadow outline reads as jagged ghost digits (#478). */
+    .dg-nums { position: absolute; inset: 0; color: var(--gr-ink); pointer-events: none; }
+    .dg-nums-track { clip-path: inset(0 0 0 var(--dg-w)); }
+    .dg-nums-fill  { clip-path: inset(0 calc(100% - var(--dg-w)) 0 0); color: var(--dg-on); }
     .dg-pct {
         position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-        font-size: 0.7rem; font-weight: 700; color: var(--gr-ink); pointer-events: none;
-        /* White outline keeps the % legible once the fill passes under it, on any
-           format color (purple/physical was the worst case). */
-        text-shadow: -1px -1px 0 var(--gr-halo),  1px -1px 0 var(--gr-halo),
-                     -1px  1px 0 var(--gr-halo),  1px  1px 0 var(--gr-halo),
-                      0    0   3px var(--gr-halo);
+        font-size: 0.7rem; font-weight: 700;
     }
     /* Today's words (left) and the daily goal (right), inside the bar (#81). */
     .dg-words {
         position: absolute; top: 0; height: 100%; display: flex; align-items: center;
-        font-size: 0.62rem; font-weight: 700; color: var(--gr-ink); pointer-events: none; padding: 0 6px;
-        text-shadow: -1px -1px 0 var(--gr-halo),  1px -1px 0 var(--gr-halo),
-                     -1px  1px 0 var(--gr-halo),  1px  1px 0 var(--gr-halo);
+        font-size: 0.62rem; font-weight: 700; padding: 0 6px;
     }
     .dg-words-left  { left: 0; }
     .dg-words-right { right: 0; }
@@ -247,16 +250,18 @@ async function loadDailyGoals() {
             const s = getMediaStyle(fmt);
             const done = pct >= 100;
             // Inside the bar: today's words (left), % (center), goal words (right) — #81.
+            const nums = `<span class="dg-words dg-words-left">${fmtCount(words)}</span>
+                <span class="dg-pct">${pct}%</span>
+                <span class="dg-words dg-words-right">${fmtCount(goal)}</span>`;
             return `
                 <div class="d-flex align-items-center gap-2 my-1"
                      title="${fmt}: ${words.toLocaleString()} / ${goal.toLocaleString()} words today">
                     <i class="fas fa-${s.icon}" style="color:${s.ink}; width:1.25rem; text-align:center;"></i>
-                    <div class="dg-track">
-                        <div class="dg-fill${done ? ' dg-fill-complete' : ''}"
-                             style="width:${Math.min(pct, 100)}%; background:${s.color};"></div>
-                        <span class="dg-words dg-words-left">${fmtCount(words)}</span>
-                        <span class="dg-pct">${pct}%</span>
-                        <span class="dg-words dg-words-right">${fmtCount(goal)}</span>
+                    <div class="dg-track" style="--dg-w:${Math.min(pct, 100)}%; --dg-on:${s.onColor};">
+                        ${done ? '<div class="dg-glow"></div>' : ''}
+                        <div class="dg-fill" style="width:var(--dg-w); background:${s.color};"></div>
+                        <div class="dg-nums dg-nums-track">${nums}</div>
+                        <div class="dg-nums dg-nums-fill" aria-hidden="true">${nums}</div>
                     </div>
                     <span class="text-muted" style="min-width:3.6rem; text-align:right; font-size:0.76rem;">${fmtMinutes(minutes)}</span>
                 </div>`;
@@ -271,10 +276,10 @@ async function loadDailyGoals() {
                  style="border-bottom:1px solid var(--gr-line-2);"
                  title="Total today: ${tW.toLocaleString()} / ${tG.toLocaleString()} words">
                 <i class="fas fa-layer-group text-muted" style="width:1.25rem; text-align:center;"></i>
-                <div style="position:relative; flex:1; height:16px;">
-                    <span class="dg-words dg-words-left" style="text-shadow:none; font-size:0.68rem;">${fmtCount(tW)}</span>
-                    <span class="dg-pct" style="text-shadow:none; font-size:0.74rem;">${tPct}%</span>
-                    <span class="dg-words dg-words-right" style="text-shadow:none; font-size:0.68rem;">${fmtCount(tG)}</span>
+                <div style="position:relative; flex:1; height:16px; color:var(--gr-ink);">
+                    <span class="dg-words dg-words-left" style="font-size:0.68rem;">${fmtCount(tW)}</span>
+                    <span class="dg-pct" style="font-size:0.74rem;">${tPct}%</span>
+                    <span class="dg-words dg-words-right" style="font-size:0.68rem;">${fmtCount(tG)}</span>
                 </div>
                 <span class="text-muted fw-bold" style="min-width:3.6rem; text-align:right; font-size:0.76rem;">${fmtMinutes(tM)}</span>
             </div>`;
@@ -287,11 +292,12 @@ async function loadDailyGoals() {
 }
 
 // Media icon + color (themes the card by the reading's designated media for now).
+// onColor = text drawn ON the color; orange is too light for small white type.
 function getMediaStyle(media) {
-    if (media === 'Ebook')    return { icon: 'tablet-alt', color: '#0066CC', ink: 'var(--gr-blue-text)' };
-    if (media === 'Audio')    return { icon: 'headphones', color: '#FF6600', ink: '#FF6600' };
-    if (media === 'Physical') return { icon: 'book',       color: '#6B4BA3', ink: 'var(--gr-purple-text)' };
-    return { icon: 'question', color: '#6c757d', ink: 'var(--gr-muted)' };
+    if (media === 'Ebook')    return { icon: 'tablet-alt', color: '#0066CC', onColor: '#fff', ink: 'var(--gr-blue-text)' };
+    if (media === 'Audio')    return { icon: 'headphones', color: '#FF6600', onColor: '#1f1000', ink: '#FF6600' };
+    if (media === 'Physical') return { icon: 'book',       color: '#6B4BA3', onColor: '#fff', ink: 'var(--gr-purple-text)' };
+    return { icon: 'question', color: '#6c757d', onColor: '#fff', ink: 'var(--gr-muted)' };
 }
 
 // "2026-06-12" -> "6/12" (parse the parts to avoid timezone shifts).
