@@ -3511,9 +3511,11 @@
 
         // ---------- Auto-scroll (#465) ----------
         // Speed is kept in words per minute and turned into pixels with the book's average
-        // words per pixel, so the text moves at a constant pace. scrollTop only moves in
-        // whole pixels, which looks steppy at reading speed, so the leftover fraction goes
-        // into a transform.
+        // words per pixel, so the text moves at a constant pace. That pace is under one screen
+        // pixel per frame and scrollTop only moves in whole ones, so the leftover fraction goes
+        // into a transform. It must NOT be rounded to screen pixels: the text would sit still
+        // for a frame or two, then hop (#480). will-change gives the text its own layer, which
+        // the GPU can place between pixels without repainting it.
         const ROLL_WPM_KEY = 'ereader.rollWpm';
         const ROLL_MIN = 60, ROLL_MAX = 800, ROLL_STEP = 10;
         const ROLL_IDLE_MS = 20 * 60 * 1000;     // no touch for this long: probably asleep
@@ -3565,6 +3567,7 @@
             _rollHeld = false;
             _rollTouchAt = performance.now();
             _rollWpm = _rollPicked() ?? _rollPace();
+            document.getElementById('epub-content').style.willChange = 'transform';
             const roll = _roll = { pos: _scrollEl().scrollTop, last: 0, raf: 0, shift: 0, n: 0 };
             _showRollBar(1200);
             roll.raf = requestAnimationFrame(t => _rollFrame(roll, t));
@@ -3579,14 +3582,14 @@
             roll.last = now;
             if (!_rollHeld && dt > 0) {
                 roll.pos = Math.min(_scrollMax, roll.pos + _rollPxPerMs() * dt);
-                const el = _scrollEl(), dpr = window.devicePixelRatio || 1;
+                const el = _scrollEl();
                 el.scrollTop = Math.floor(roll.pos);
                 _scrollExpected = el.scrollTop;
                 _scrollMoved = true;
-                const shift = Math.round((roll.pos - el.scrollTop) * dpr) / dpr;
+                const shift = roll.pos - el.scrollTop;
                 if (shift !== roll.shift) {
                     roll.shift = shift;
-                    document.getElementById('epub-content').style.transform = shift ? `translateY(${flip180Pref ? shift : -shift}px)` : 'none';
+                    document.getElementById('epub-content').style.transform = `translateY(${(flip180Pref ? shift : -shift).toFixed(3)}px)`;
                 }
                 if (roll.pos >= _scrollMax) { stopRoll(); readerToast('The end'); return; }
             }
@@ -3598,9 +3601,11 @@
             const roll = _roll;
             _roll = null; _rollHeld = false;
             cancelAnimationFrame(roll.raf);
-            document.getElementById('epub-content').style.transform = 'none';
+            const content = document.getElementById('epub-content');
+            content.style.transform = 'none';
+            content.style.willChange = '';      // back to pixel-sharp text
             const el = _scrollEl();
-            if (!_scrollFrozen && roll.shift) { el.scrollTop = Math.round(roll.pos); _scrollExpected = el.scrollTop; }
+            if (!_scrollFrozen && roll.shift) { el.scrollTop = roll.pos; _scrollExpected = el.scrollTop; }
             _onScrollSettled();        // save the exact line now
             if (quiet) document.getElementById('roll-bar').classList.remove('show');
             else _showRollBar(4000);
