@@ -540,6 +540,24 @@
             pointer-events: none; max-width: 80vw; text-align: center;
         }
         #reader-toast.show { opacity: 1; }
+        /* Auto-scroll bar (#465): shows when paused or changed, then fades out of the way. */
+        #roll-bar {
+            position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%);
+            z-index: 9400; display: flex; align-items: center; gap: 2px; padding: 4px 8px;
+            border-radius: 26px; background: rgba(33, 37, 41, 0.9); color: #fff;
+            opacity: 0; pointer-events: none; transition: opacity .3s;
+            -webkit-user-select: none; user-select: none;
+        }
+        #roll-bar.show { opacity: 1; pointer-events: auto; }
+        #roll-bar button {
+            width: 44px; height: 44px; border: none; background: transparent; color: inherit;
+            display: flex; align-items: center; justify-content: center; cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+        }
+        #roll-bar svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+        #roll-bar #roll-speed { width: 84px; flex-direction: column; font: inherit; font-size: 14px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+        #roll-pace { font-size: 11px; opacity: .75; }
+        html[data-reader-theme="dark"] #roll-bar { background: #3a3631; }
         /* In-book search overlay rows. */
         .search-section {
             color: #8640C0;
@@ -1436,6 +1454,14 @@
             </defs>
             <path d="M1 0 L17 0 L17 80 L9 71 L1 80 Z"/>
         </svg>
+    </div>
+
+    <!-- Auto-scroll controls (#465), scroll mode only. -->
+    <div id="roll-bar" role="toolbar" aria-label="Auto-scroll">
+        <button onclick="toggleRoll()" aria-label="Play or pause auto-scroll"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="roll-icon" d="M8 5l11 7-11 7z"/></svg></button>
+        <button onclick="changeRollSpeed(-1)" aria-label="Slower"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+        <button id="roll-speed" onclick="followPace()" aria-label="Use my reading pace"><span id="roll-wpm"></span><span id="roll-pace"></span></button>
+        <button onclick="changeRollSpeed(1)" aria-label="Faster"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
     </div>
 
     <!-- Backdrop for reader-controls menu — tap to dismiss -->
@@ -3310,6 +3336,7 @@
 
         // Scroll mode's half of calculatePages(). `pos` is the position to restore.
         function _layoutScroll(content, viewport, vpHeight, pos) {
+            stopRoll(true);
             _scrollFrozen = true;
             _cancelScrollAnim();
             currentColumnCount = 1;
@@ -3353,7 +3380,8 @@
                 _scrollRaf = requestAnimationFrame(() => { _scrollRaf = 0; _onScrollFrame(); });
             }, { passive: true });
             viewport.addEventListener('touchmove', () => _cancelScrollAnim(), { passive: true });
-            viewport.addEventListener('wheel',     () => _cancelScrollAnim(), { passive: true });
+            viewport.addEventListener('wheel',     () => { _cancelScrollAnim(); stopRoll(); }, { passive: true });
+            viewport.addEventListener('touchcancel', () => stopRoll(), { passive: true });   // native scroll took over
             // Late images and web fonts change the book's height after layout. The browser
             // holds the text still by itself; only the page counts need redoing.
             _scrollObserver = new ResizeObserver(() => {
@@ -3400,7 +3428,7 @@
         function _onScrollFrame() {
             if (!scrollMode || _scrollFrozen) return;
             const top = _scrollEl().scrollTop;
-            if (!_scrollAnim && Math.abs(top - _scrollExpected) > 2) {
+            if (!_scrollAnim && !_roll && Math.abs(top - _scrollExpected) > 2) {
                 _scrollExpected = top;
                 _scrollMoved = true;
                 _userNavigated = true;
@@ -3414,7 +3442,7 @@
                 || (raw < currentEpubPage && top < (currentEpubPage - 0.15) * _scrollStride)) {
                 currentEpubPage = raw;
                 _onPageTurn();
-                updateProgress(false);
+                updateProgress(!!_roll);     // rolling never settles, so save at each page
                 updateBookmarkIndicator();
                 resetAutoBookmarkTimer();
             }
@@ -3422,7 +3450,7 @@
             _scrollSettleTimer = setTimeout(_onScrollSettled, 150);
         }
         function _onScrollSettled() {
-            if (!scrollMode || _scrollFrozen || _scrollAnim || !_scrollMoved) return;
+            if (!scrollMode || _scrollFrozen || _scrollAnim || _roll || !_scrollMoved) return;
             _scrollMoved = false;
             _lastRenderedAnchor = _scrollFine() ?? _scrollFirstAnchor();
             updateProgress();                 // also saves the position
@@ -3436,6 +3464,7 @@
         }
         // Glide one screen up or down. A second tap mid-glide adds another full screen.
         function _scrollByPage(dir) {
+            stopRoll();
             if (_scrollFrozen || !_scrollStride) return;
             const el = _scrollEl();
             const from = el.scrollTop;
@@ -3459,6 +3488,119 @@
             anim.raf = requestAnimationFrame(step);
         }
 
+        // ---------- Auto-scroll (#465) ----------
+        // Speed is kept in words per minute and turned into pixels with the book's average
+        // words per pixel, so the text moves at a constant pace. scrollTop only moves in
+        // whole pixels, which looks steppy at reading speed, so the leftover fraction goes
+        // into a transform.
+        const ROLL_WPM_KEY = 'ereader.rollWpm';
+        const ROLL_MIN = 60, ROLL_MAX = 800, ROLL_STEP = 10;
+        const ROLL_IDLE_MS = 20 * 60 * 1000;     // no touch for this long: probably asleep
+        let _roll = null;           // {pos, last, raf, shift, n} while rolling
+        let _rollHeld = false;      // finger down: hold the text still under it
+        let _rollTouchAt = 0;
+        let _rollWpm = null, _rollBarTimer = null, _rollWords = 0;
+
+        const _rollClamp = v => Math.max(ROLL_MIN, Math.min(ROLL_MAX, v));
+        // The reader's measured pace, to the nearest step.
+        function _rollPace() { return _rollClamp(Math.round((_avgWPM() || 250) / ROLL_STEP) * ROLL_STEP); }
+        // A speed picked by hand sticks; otherwise each start uses the measured pace.
+        function _rollPicked() {
+            let v = NaN;
+            try { v = parseInt(localStorage.getItem(ROLL_WPM_KEY), 10); } catch (e) {}
+            return Number.isFinite(v) ? _rollClamp(v) : null;
+        }
+        function _rollSpeed() { return _rollWpm ?? (_rollWpm = _rollPicked() ?? _rollPace()); }
+        function followPace() {
+            _rollTouchAt = performance.now();
+            try { localStorage.removeItem(ROLL_WPM_KEY); } catch (e) {}
+            _rollWpm = _rollPace();
+            _showRollBar(_roll ? 1500 : 4000);
+        }
+        function _rollPxPerMs() {
+            // Unknown word count: count this book's text once.
+            const words = _bookWordCount || (_rollWords = _rollWords
+                || document.getElementById('epub-content').textContent.split(/\s+/).length);
+            return _rollSpeed() / 60000 * _scrollTextH / Math.max(1, words);
+        }
+        function _showRollBar(ms) {
+            const bar = document.getElementById('roll-bar');
+            clearTimeout(_rollBarTimer);
+            if (!bar || !scrollMode) { bar?.classList.remove('show'); return; }
+            const pace = _rollPace();
+            document.getElementById('roll-wpm').textContent = _rollSpeed() + ' wpm';
+            document.getElementById('roll-pace').textContent = !_avgWPM() ? '' : _rollSpeed() === pace ? 'your pace' : 'yours: ' + pace;
+            document.getElementById('roll-icon').setAttribute('d', _roll ? 'M8 5v14M16 5v14' : 'M8 5l11 7-11 7z');
+            bar.classList.add('show');
+            _rollBarTimer = setTimeout(() => bar.classList.remove('show'), ms);
+        }
+        function toggleRoll() { _roll ? stopRoll() : startRoll(); }
+        function startRoll() {
+            if (_roll || !scrollMode || _scrollFrozen || !_scrollStride || _topOpenOverlay()) return;
+            if (_scrollAtEnd()) { readerToast('The end'); return; }
+            _cancelScrollAnim();
+            dismissHighlightUI();
+            _userNavigated = true;
+            _rollHeld = false;
+            _rollTouchAt = performance.now();
+            _rollWpm = _rollPicked() ?? _rollPace();
+            const roll = _roll = { pos: _scrollEl().scrollTop, last: 0, raf: 0, shift: 0, n: 0 };
+            _showRollBar(1200);
+            roll.raf = requestAnimationFrame(t => _rollFrame(roll, t));
+        }
+        function _rollFrame(roll, now) {
+            if (_roll !== roll) return;
+            if (!scrollMode || _scrollFrozen || document.visibilityState === 'hidden'
+                    || (++roll.n % 10 === 0 && _topOpenOverlay())) { stopRoll(true); return; }
+            if (now - _rollTouchAt > ROLL_IDLE_MS) { stopRoll(); readerToast('Paused: no touch for 20 minutes'); return; }
+            // Cap the step so a hiccup slows the text down instead of making it leap.
+            const dt = roll.last ? Math.min(100, now - roll.last) : 0;
+            roll.last = now;
+            if (!_rollHeld && dt > 0) {
+                roll.pos = Math.min(_scrollMax, roll.pos + _rollPxPerMs() * dt);
+                const el = _scrollEl(), dpr = window.devicePixelRatio || 1;
+                el.scrollTop = Math.floor(roll.pos);
+                _scrollExpected = el.scrollTop;
+                _scrollMoved = true;
+                const shift = Math.round((roll.pos - el.scrollTop) * dpr) / dpr;
+                if (shift !== roll.shift) {
+                    roll.shift = shift;
+                    document.getElementById('epub-content').style.transform = shift ? `translateY(${flip180Pref ? shift : -shift}px)` : 'none';
+                }
+                if (roll.pos >= _scrollMax) { stopRoll(); readerToast('The end'); return; }
+            }
+            roll.raf = requestAnimationFrame(t => _rollFrame(roll, t));
+        }
+        // `quiet`: something else has taken over the screen, so don't bring up the bar.
+        function stopRoll(quiet = false) {
+            if (!_roll) return;
+            const roll = _roll;
+            _roll = null; _rollHeld = false;
+            cancelAnimationFrame(roll.raf);
+            document.getElementById('epub-content').style.transform = 'none';
+            const el = _scrollEl();
+            if (!_scrollFrozen && roll.shift) { el.scrollTop = Math.round(roll.pos); _scrollExpected = el.scrollTop; }
+            _onScrollSettled();        // save the exact line now
+            if (quiet) document.getElementById('roll-bar').classList.remove('show');
+            else _showRollBar(4000);
+        }
+        function changeRollSpeed(dir) {
+            _rollTouchAt = performance.now();
+            _rollWpm = _rollClamp(_rollSpeed() + dir * ROLL_STEP);
+            try { localStorage.setItem(ROLL_WPM_KEY, String(_rollWpm)); } catch (e) {}
+            _showRollBar(_roll ? 1500 : 4000);
+        }
+        // A tap in scroll mode. True when auto-scroll used it; side taps while stopped
+        // are left to page turning.
+        function _rollTap(x) {
+            if (!scrollMode) return false;
+            const w = window.innerWidth, side = x < w * 0.25 ? -1 : x > w * 0.75 ? 1 : 0;
+            if (!side) { toggleRoll(); return true; }
+            if (!_roll) return false;
+            changeRollSpeed((flip180Pref !== leftHandedPref) ? -side : side);
+            return true;
+        }
+
         function updateScrollModeButtons() {
             const g = document.getElementById('reading-mode-group');
             if (g) g.style.display = format.toLowerCase() === 'epub' ? '' : 'none';
@@ -3468,6 +3610,7 @@
         function setScrollMode(on) {
             if (!!on === scrollMode) return;
             const anchor = captureReadingAnchor();   // before the layout changes
+            stopRoll(true);
             _scrollFrozen = true;
             _cancelScrollAnim();
             hideHLPopup();
@@ -3930,6 +4073,7 @@
             const offset = -(currentEpubPage * columnStride);
             if (scrollMode) {
                 const el = _scrollEl();
+                stopRoll();                  // a jump: let them look around first
                 _cancelScrollAnim();
                 el.scrollTop = Math.min(_scrollMax, y != null ? y : currentEpubPage * _scrollStride);
                 _scrollExpected = el.scrollTop;
@@ -4210,6 +4354,7 @@
         const FONT_SETTLE_MS = 120;
 
         function scheduleFontReflow() {
+            stopRoll(true);
             _scrollFrozen = true;   // until calculatePages() has restored the line
             if (fontChangeTimer) clearTimeout(fontChangeTimer);
             fontChangeTimer = setTimeout(() => {
@@ -6487,6 +6632,7 @@
         // the live selection. No highlight is created and it does not auto-fade
         // (dismissed by tapping away).
         function showLookupPopup(range, text) {
+            stopRoll(true);
             _activeHLId = null;
             _activeHLText = text;
             _editingHLId = null;
@@ -6502,6 +6648,7 @@
         }
         function showHLPopup(hlId) {
             if (!_hlRanges.has(hlId)) return;
+            stopRoll(true);
             _activeHLId   = hlId;
             _activeHLText = getHighlightText(hlId);
             const popup = document.getElementById('hl-popup');
@@ -7429,6 +7576,7 @@
             const range = sel.getRangeAt(0);
             const content = document.getElementById('epub-content');
             if (content && content.contains(range.endContainer)) {
+                stopRoll(true);          // long press: the text must hold still to be selected
                 if (content.contains(range.startContainer)) _guardSelectionJump(sel);
                 scheduleSelectionSettleSave();
                 return;
@@ -7801,6 +7949,7 @@
             // translateX is in effect. EPUB only — PDFs use a different
             // element and never hit this path.
             if (format.toLowerCase() === 'epub') {
+                stopRoll(true);
                 _scrollFrozen = true;
                 const content = document.getElementById('epub-content');
                 if (content) content.style.visibility = 'hidden';
@@ -7865,6 +8014,7 @@
         }
 
         function toggleMenu() {
+            stopRoll(true);
             const controls = document.getElementById('reader-controls');
             const backdrop = document.getElementById('reader-controls-backdrop');
             controls.classList.toggle('visible');
@@ -9302,12 +9452,19 @@
             document.addEventListener('touchstart', (e) => {
                 touchStartX = e.changedTouches[0].screenX;
                 touchStartY = e.changedTouches[0].screenY;
+                _rollTouchAt = performance.now();
+                if (_roll && viewport.contains(e.target)) _rollHeld = true;
                 // This finger may only be stopping a fling, which isn't a tap.
                 touchStartTop  = scrollMode ? viewport.scrollTop : 0;
                 touchStopsRoll = scrollMode && performance.now() - _scrollUserAt < 100;
             }, { passive: true });
 
+            viewport.addEventListener('touchmove', (e) => {
+                const t = e.changedTouches[0];
+                if (_roll && Math.abs(t.screenX - touchStartX) + Math.abs(t.screenY - touchStartY) > 10) stopRoll();
+            }, { passive: true });
             viewport.addEventListener('touchend', (e) => {
+                _rollHeld = false;
                 // Don't let taps/swipes behind an open overlay turn the page.
                 if (_topOpenOverlay()) return;
                 touchEndX = e.changedTouches[0].screenX;
@@ -9346,6 +9503,7 @@
                 const diffY = touchStartY - touchEndY;
 
                 console.log('Touch detected:', diffX, diffY);
+                if (Math.abs(diffX) < 30 && Math.abs(diffY) < 30 && _rollTap(touchEndX)) return;
 
                 // When flipped 180°, invert the swipe and tap directions
                 const isFlipped = flip180Pref;
