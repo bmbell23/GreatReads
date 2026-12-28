@@ -177,9 +177,11 @@ document.addEventListener('DOMContentLoaded', function() {
     ]).catch(() => {}).finally(() => { if (_homeReadyResolve) _homeReadyResolve(); });
 });
 
-async function loadDashboardStats() {
+// The loaders return false when the server didn't answer, so refreshHome() can retry.
+// `quiet` = background refresh: on failure keep what's on screen, no toast (#486).
+async function loadDashboardStats(quiet = false) {
     try {
-        const stats = await GreatReads.apiCall('/library/stats');
+        const stats = await GreatReads.apiCall('/library/stats', { silent: quiet });
         document.getElementById('total-readings').textContent = stats.total_readings || 0;
         document.getElementById('total-books').textContent = stats.total_books || 0;
         document.getElementById('physical-tbr').textContent = stats.physical_tbr || 0;
@@ -187,6 +189,7 @@ async function loadDashboardStats() {
         document.getElementById('ebook-tbr').textContent = stats.ebook_tbr || 0;
     } catch (error) {
         console.error('Error loading dashboard stats:', error);
+        if (quiet) return false;
         ['total-readings','total-books','physical-tbr','audio-tbr','ebook-tbr']
             .forEach(id => document.getElementById(id).textContent = '0');
     }
@@ -200,13 +203,14 @@ function fmtCount(n) {
     return String(n);
 }
 
-async function loadMomentum() {
+async function loadMomentum(quiet = false) {
     try {
-        const m = await GreatReads.apiCall('/stats/home-momentum');
+        const m = await GreatReads.apiCall('/stats/home-momentum', { silent: quiet });
         document.getElementById('books-this-year').textContent = m.books_this_year || 0;
         document.getElementById('words-this-year').textContent = fmtCount(m.words_this_year);
     } catch (error) {
         console.error('Error loading momentum:', error);
+        if (quiet) return false;
         document.getElementById('books-this-year').textContent = '0';
         document.getElementById('words-this-year').textContent = '0';
     }
@@ -216,18 +220,22 @@ async function loadMomentum() {
 // goal. Mirrors the Stats page Daily Goals (same /settings/reading-speeds +
 // /stats/activity sources) so Home and Stats agree. % can exceed 100%; a bar at
 // >=100% gets the gold completion glow.
-async function loadDailyGoals() {
+let _dgSeq = 0;      // newest daily-goals load; a slower, older answer is dropped (#486)
+async function loadDailyGoals(quiet = false) {
     const card = document.getElementById('daily-goals-card');
     const host = document.getElementById('daily-goals');
     if (!card || !host) return;
+    const seq = ++_dgSeq;
     try {
         const [speeds, activity, tracking] = await Promise.all([
-            GreatReads.apiCall('/settings/reading-speeds/effective'),  // #362: auto-aware
-            GreatReads.apiCall('/stats/activity'),
+            GreatReads.apiCall('/settings/reading-speeds/effective', { silent: quiet }),  // #362: auto-aware
+            GreatReads.apiCall('/stats/activity', { silent: quiet }),
             // #289: per-format daily-goal tracking. Fails OPEN (track everything)
             // so a settings hiccup never silently hides the user's goal bars.
-            GreatReads.apiCall('/settings/format-tracking').catch(() => null),
+            GreatReads.apiCall('/settings/format-tracking', { silent: quiet })
+                .catch(e => { if (quiet) throw e; return null; }),
         ]);
+        if (seq !== _dgSeq) return;
         const isTracked = (fmt) => !tracking || tracking[fmt.toLowerCase()] !== false;
         const d = new Date(), p = n => String(n).padStart(2, '0');
         const today = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
@@ -283,10 +291,12 @@ async function loadDailyGoals() {
                 </div>
                 <span class="text-muted fw-bold" style="min-width:3.6rem; text-align:right; font-size:0.76rem;">${fmtMinutes(tM)}</span>
             </div>`;
-        host.innerHTML = totalRow + rows.join('');
+        const html = totalRow + rows.join('');
+        if (host._html !== html) host.innerHTML = host._html = html;   // unchanged → no redraw
         card.classList.remove('d-none');
     } catch (error) {
         console.error('Error loading daily goals:', error);
+        if (quiet || seq !== _dgSeq) return false;
         card.classList.add('d-none');
     }
 }
@@ -393,16 +403,22 @@ function grMergeLocalPos(readings, keepLocal) {
 async function loadCurrentlyReading() {
     const container = document.getElementById('currently-reading');
     let readings, stats;
+    const seq = ++_ipSeq;
+    let live = true;   // false = ask again soon
     try {
-        readings = await GreatReads.apiCall('/readings/?status=in_progress&limit=1000', { silent: true });
-        if (!Array.isArray(readings)) throw new Error('bad readings payload');
+        // Counted BEFORE asking: progress sent while the answer is on its way isn't in it.
         let pend = 0;
         try { pend = (window.GROutbox && GROutbox.count) ? (await GROutbox.count()) || 0 : 0; } catch (_) {}
+        readings = await GreatReads.apiCall('/readings/?status=in_progress&limit=1000', { silent: true });
+        if (!Array.isArray(readings)) throw new Error('bad readings payload');
+        if (seq !== _ipSeq) return;
+        if (pend > 0) live = false;   // ask again once it's been sent
         grMergeLocalPos(readings, pend > 0 || (window.GRNet && !GRNet.online));
         homeIPReadings = readings || [];
 
         if (!readings || readings.length === 0) {
             grSaveWip([], []);
+            _ipShown = null;
             container.innerHTML = '<p class="text-muted mb-0">No books currently in progress.</p>';
             return;
         }
@@ -411,25 +427,39 @@ async function loadCurrentlyReading() {
         // driving the card theme, the dominance breakdown, and time read.
         stats = await Promise.all(readings.map(r =>
             GreatReads.apiCall(`/stats/book-time/${r.book.id}`, { silent: true }).catch(() => null)));
+        if (seq !== _ipSeq) return;
+        if (stats.includes(null)) {   // keep the last good split for a book whose stats failed
+            live = false;
+            const old = grLoadWip();
+            stats = stats.map((s, i) => s || (old && old.stats &&
+                old.stats[old.readings.findIndex(o => o && o.id === readings[i].id)]) || null);
+        }
         grSaveWip(readings, stats);
     } catch (error) {
+        if (seq !== _ipSeq) return;
+        live = false;
         console.warn('Currently reading: live load failed, trying the on-phone copy', error);
         const wip = grLoadWip();
         if (!wip) {
+            if (_ipShown) return false;
             const off = document.documentElement.classList.contains('gr-offline');
             container.innerHTML = off
                 ? '<p class="text-muted mb-0">Offline \u2014 open Home once while connected to keep your current books here.</p>'
                 : '<p class="text-danger mb-0">Error loading current books.</p>';
-            return;
+            return false;
         }
         readings = wip.readings;
         stats = wip.stats || [];
         homeIPReadings = readings;
         if (!readings.length) {
+            _ipShown = null;
             container.innerHTML = '<p class="text-muted mb-0">No books currently in progress.</p>';
-            return;
+            return false;
         }
     }
+    const shown = JSON.stringify([readings, stats]);
+    if (shown === _ipShown) return live;   // unchanged → no redraw
+    _ipShown = shown;
     try {
         container.innerHTML = '<div class="d-flex flex-column gap-3" id="ip-list"></div>';
         const list = document.getElementById('ip-list');
@@ -504,9 +534,41 @@ async function loadCurrentlyReading() {
         });
     } catch (error) {
         console.error('Error loading currently reading:', error);
+        _ipShown = null;
         container.innerHTML = '<p class="text-danger mb-0">Error loading current books.</p>';
     }
+    return live;
 }
+
+// #486: the Android app and HomeForge keep this one page alive for days, so Home
+// re-reads its numbers whenever you come back to it, and every minute while it's open.
+(function () {
+    const POLL_MS = 60000, MIN_GAP_MS = 2000;
+    const RETRY_MS = [4000, 10000, 20000];   // just back: Wi-Fi / Tailscale may still be waking
+    let last = 0, retryTid = null;
+
+    async function refreshHome(attempt = 0, force = false) {
+        if (document.hidden) return;
+        if (!force && Date.now() - last < MIN_GAP_MS) return;   // visible + focus arrive together
+        const started = last = Date.now();
+        clearTimeout(retryTid);
+        const ok = await Promise.all([
+            loadDashboardStats(true), loadMomentum(true), loadCurrentlyReading(), loadDailyGoals(true),
+        ]);
+        if (started !== last || !ok.includes(false) || attempt >= RETRY_MS.length) return;
+        retryTid = setTimeout(() => refreshHome(attempt + 1, true), RETRY_MS[attempt]);
+    }
+
+    document.addEventListener('visibilitychange', () => refreshHome());
+    window.addEventListener('focus', () => refreshHome());
+    window.addEventListener('pageshow', e => { if (e.persisted) refreshHome(); });
+    document.addEventListener('DOMContentLoaded', () => {
+        if (window.GRNet) GRNet.onChange(up => { if (up) refreshHome(0, true); });
+        // The reader's last page turn can still be on its way when Home first asks.
+        setTimeout(refreshHome, 5000);
+    });
+    setInterval(refreshHome, POLL_MS);
+})();
 
 // Finish an in-progress book straight from the Home popup (#65 follow-up). Uses the
 // shared GreatReads.finishReading; reloads Home after.
@@ -525,6 +587,8 @@ async function homeFinishReading(readingId) {
 // keeps its own slim variant). showEditModal/saveReadingChanges are shared in app.js
 // and call refreshReadings(), defined here to reload Home.
 let homeIPReadings = [];
+let _ipSeq = 0;        // newest in-progress load; a slower, older answer is dropped (#486)
+let _ipShown = null;   // the data the cards were drawn from
 
 // Refresh Home after a shared Edit Book save/delete (#110)
 window.bkeHooks = { afterSave: () => refreshReadings(), afterDelete: () => refreshReadings() };
