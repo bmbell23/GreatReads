@@ -2167,6 +2167,9 @@ function grStartReadingSession() {
     document.getElementById('sessPauseBtn').onclick = grSessionPause;
     document.getElementById('sessResumeBtn').onclick = grSessionResume;
     document.getElementById('sessDoneBtn').onclick = grSessionDone;
+    grSessLockBind();
+    grSessSetLocked(true);     // #473: touch-locked from the start
+    grSessBackGuard(true);
     document.addEventListener('visibilitychange', _sessVis);
 
     bootstrap.Modal.getOrCreateInstance(document.getElementById('readingSessionModal')).show();
@@ -2182,6 +2185,7 @@ function grSessionPause() {
     document.getElementById('sessPauseBtn').classList.add('d-none');
     document.getElementById('sessResumeBtn').classList.remove('d-none');
     document.getElementById('sessState').textContent = 'Paused';
+    grSessSetLocked(false);           // #473: paused = nothing to protect, Resume is one tap
     grApplyGlobalWakeLock();
     grSessAmbientSetEditable(true);   // track change allowed only while paused
 }
@@ -2197,6 +2201,86 @@ function grSessionResume() {
     document.getElementById('sessState').textContent = 'Reading…';
     grApplyGlobalWakeLock();
     grSessAmbientSetEditable(false);   // running → lock the track picker
+    grSessSetLocked(true);
+}
+
+// ---- Touch lock for the timer screen (#473) --------------------------------
+// The phone lies beside a physical book with its screen on, so a stray touch must do
+// nothing. Locked: only a 1 s hold on #sessUnlockBtn works. Unlocked while the timer
+// runs: locks itself again after 15 s without a touch.
+const _SESS_HOLD_MS = 1000;       // keep in step with the .holding .fill transition (base.html)
+const _SESS_RELOCK_MS = 15000;
+let _sessHoldTid = null, _sessHintTid = null, _sessRelockTid = null;
+
+function _sessHoldCancel() {
+    clearTimeout(_sessHoldTid);
+    _sessHoldTid = null;
+    document.getElementById('sessUnlockBtn').classList.remove('holding');
+}
+function _sessLockHint() {
+    const b = document.getElementById('sessUnlockBtn');
+    b.classList.add('hint');
+    clearTimeout(_sessHintTid);
+    _sessHintTid = setTimeout(() => b.classList.remove('hint'), 1500);
+}
+function _sessRelockArm() {
+    clearTimeout(_sessRelockTid);
+    const m = document.getElementById('readingSessionModal');
+    if (_sess && _sess.running && !m.classList.contains('sess-locked')) {
+        _sessRelockTid = setTimeout(() => grSessSetLocked(true), _SESS_RELOCK_MS);
+    }
+}
+function grSessSetLocked(on) {
+    _sessHoldCancel();
+    document.getElementById('readingSessionModal').classList.toggle('sess-locked', on);
+    // Paused stays unlocked, so the Lock button hides (keeping its space: the timer stays put).
+    document.getElementById('sessLockBtn').classList.toggle('invisible', !(_sess && _sess.running));
+    if (on) _sessLockHint();
+    _sessRelockArm();
+}
+function grSessLockBind() {
+    const m = document.getElementById('readingSessionModal');
+    if (m.dataset.lockBound) return;
+    m.dataset.lockBound = '1';
+    const lock = document.getElementById('sessLock');
+    const btn = document.getElementById('sessUnlockBtn');
+    document.getElementById('sessLockBtn').onclick = () => { if (_sess && _sess.running) grSessSetLocked(true); };
+    m.addEventListener('pointerdown', _sessRelockArm);
+    m.addEventListener('input', _sessRelockArm);      // a long brightness drag is still "in use"
+    lock.addEventListener('contextmenu', e => e.preventDefault());
+    lock.addEventListener('pointerdown', e => {
+        _sessLockHint();
+        _sessHoldCancel();
+        // One deliberate finger on the button; a second touch (a palm) cancels the hold.
+        if (!e.isPrimary || e.button !== 0 || !btn.contains(e.target)) return;
+        btn.classList.add('holding');
+        _sessHoldTid = setTimeout(() => {
+            grSessSetLocked(false);
+            try { if (navigator.vibrate) navigator.vibrate(30); } catch (_) {}
+        }, _SESS_HOLD_MS);
+    });
+    lock.addEventListener('pointermove', e => {
+        if (!_sessHoldTid) return;
+        const r = btn.getBoundingClientRect();        // touch pointers are captured, so check by position
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) _sessHoldCancel();
+    });
+    ['pointerup', 'pointercancel'].forEach(t => lock.addEventListener(t, _sessHoldCancel));
+    // Keyboard / screen reader activation has no pointer to hold (detail 0).
+    btn.addEventListener('click', e => { if (e.detail === 0) grSessSetLocked(false); });
+}
+
+// Back (an edge swipe) would leave the page and lose the running sitting. Park one
+// history entry on top and step forward onto it again whenever back is pressed.
+// Forward, not a fresh pushState: Chromium skips entries added without a user gesture.
+function _sessOnBack() { if (_sess) { history.forward(); _sessLockHint(); } }
+function grSessBackGuard(on) {
+    window.removeEventListener('popstate', _sessOnBack);
+    if (on) {
+        if (!(history.state && history.state.grSess)) history.pushState({ grSess: 1 }, '');
+        window.addEventListener('popstate', _sessOnBack);
+    } else if (history.state && history.state.grSess) {
+        history.back();
+    }
 }
 
 // Screen lock / app background → auto-pause; the Resume button shows on return.
@@ -2232,6 +2316,8 @@ function grSessionDone() {
     // excluded) → session-time for WPM. (#89)
     const session = { startMs: _sess.origStartMs, seconds: _sessElapsedSec(), startPct: _sess.startPct || 0 };
     if (_sess.tid) clearInterval(_sess.tid);
+    clearTimeout(_sessRelockTid);
+    grSessBackGuard(false);
     document.removeEventListener('visibilitychange', _sessVis);
     if (_sessVisTid) { clearTimeout(_sessVisTid); _sessVisTid = null; }  // (#239) drop any pending fold-grace pause
     _grForceWake = false;             // session over → revert to the global setting
