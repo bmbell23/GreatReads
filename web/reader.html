@@ -503,110 +503,35 @@
            the phone is folded (or any narrow viewport) the button is greyed
            out and ignores taps. */
         .icon-btn.disabled { opacity: 0.35; pointer-events: none; }
-        /* Floating hamburger menu button (top-left corner). Always visible.
-           Semi-transparent to avoid fighting the text; solidifies on press.
-           Sits above content but below all overlays. */
-        #menu-btn {
-            position: fixed;
-            top: 26px;
-            left: 40px;
-            width: 28px;
-            height: 28px;
-            border-radius: 6px;
-            background: transparent;
-            border: none;
-            /* Same grey weight as the dark PNG icons (brightness(0) @ 0.5). */
+        /* Top buttons (#463): one row under the clock, in two groups whose outer icons line
+           up with the text edges (40px) and stay clear of the bookmark ribbons. One icon
+           style for all: 22px line drawings in currentColor, quiet until pressed.
+           Above page content, below all overlays (10000+). */
+        .top-btns {
+            position: fixed; top: 22px; z-index: 9500;
+            display: flex; pointer-events: none;
+            -webkit-user-select: none; user-select: none;
+        }
+        #top-btns-left  { left: 40px; }
+        #top-btns-right { right: 40px; }
+        .top-btn {
+            width: 42px; height: 36px; padding: 0;
+            display: flex; align-items: center; justify-content: flex-start;
+            background: transparent; border: none; cursor: pointer;
             color: rgba(0, 0, 0, 0.5);
-            line-height: 1;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 9500;  /* above page content, below all overlays (10000+) */
-            cursor: pointer;
+            pointer-events: auto;
             -webkit-tap-highlight-color: transparent;
         }
-        #menu-btn svg { width: 22px; height: 22px; display: block; }
-        #menu-btn:active { color: rgba(0, 0, 0, 0.85); }
-        /* Floating in-book search button (top-left corner, right of menu btn).
-           EPUB only — shown by setupNavigation(). Semi-transparent so it
-           doesn't fight the text; solidifies on press. Sits above content
-           but below all overlays. */
-        /* Floating Table-of-Contents button — sits between the hamburger and
-           search. brightness(0) forces the glyph dark regardless of the source
-           PNG's colour, so it reads on the light page. */
-        #reader-toc-btn {
-            position: fixed;
-            /* Same row as #menu-btn; offset right by btn width (28px) + gap (10px). */
-            top: 26px;
-            left: 78px;
-            width: 28px;
-            height: 28px;
-            border-radius: 6px;
-            background: transparent;
-            border: none;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 9500;  /* above page content, below all overlays (10000+) */
-            cursor: pointer;
-            -webkit-tap-highlight-color: transparent;
+        #top-btns-right .top-btn { justify-content: flex-end; }
+        .top-btn svg {
+            width: 22px; height: 22px; display: block; fill: none;
+            stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
         }
-        #reader-toc-btn img { width: 22px; height: 22px; filter: brightness(0); opacity: 0.5; display: block; }
-        #reader-toc-btn:active img { opacity: 0.85; }
-        #search-btn {
-            position: fixed;
-            /* Same row; offset right of the TOC button (78 + 28 + 10). */
-            top: 26px;
-            left: 116px;
-            width: 28px;
-            height: 28px;
-            border-radius: 6px;
-            background: transparent;
-            border: none;
-            display: none;
-            align-items: center;
-            justify-content: center;
-            z-index: 9500;  /* above page content, below all overlays (10000+) */
-            cursor: pointer;
-            -webkit-tap-highlight-color: transparent;
-        }
-        #search-btn img { width: 22px; height: 22px; filter: brightness(0); opacity: 0.5; display: block; }
-        #search-btn:active img { opacity: 0.9; }
-        /* Ambient music play/pause — same row, right of search (116 + 28 + 10). (#32) */
-        #ambient-btn {
-            position: fixed;
-            top: 26px;
-            left: 154px;
-            width: 28px;
-            height: 28px;
-            border-radius: 6px;
-            background: transparent;
-            border: none;
-            color: rgba(0, 0, 0, 0.5);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 9500;
-            cursor: pointer;
-            -webkit-tap-highlight-color: transparent;
-        }
-        #ambient-btn svg { width: 20px; height: 20px; display: block; }
-        #ambient-btn:active { color: rgba(0, 0, 0, 0.85); }
-        /* #248: "Credit from here" sync — same row, right of ambient (154 + 28 + 10). */
-        #sync-btn {
-            position: fixed; top: 26px; left: 192px; width: 28px; height: 28px;
-            border-radius: 6px; background: transparent; border: none;
-            display: flex; align-items: center; justify-content: center;
-            z-index: 9500; cursor: pointer; -webkit-tap-highlight-color: transparent;
-        }
-        /* Icon via CSS mask so it can be recoloured yellow-orange when we're below
-           the credit high-water-mark (not earning credit). */
-        #sync-btn .sync-ico { width: 22px; height: 22px; display: block; opacity: 0.5;
-            background: #000;
-            -webkit-mask: url(assets/sync.svg) center/contain no-repeat;
-            mask: url(assets/sync.svg) center/contain no-repeat; }
-        #sync-btn:active .sync-ico { opacity: 0.85; }
-        #sync-btn.behind .sync-ico { background: #F59E0B; opacity: 1; }
+        .top-btn:active { color: rgba(0, 0, 0, 0.85); }
+        #search-btn { display: none; }      /* EPUB only: shown by setupNavigation() */
+        #ambient-btn.playing { color: #8640C0; }
+        /* #248: below the credit high-water-mark (not earning credit). */
+        #sync-btn.behind { color: #F59E0B; }
         /* #248: lightweight toast (the reader had none). */
         #reader-toast {
             position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%);
@@ -1316,8 +1241,7 @@
            grabbed the nearest book text; user-select:none stops that. */
         .status-bar, #status-clock, #build-stamp,
         #page-progress, #bookmark-corner,
-        #menu-btn, #search-btn, .reader-controls, .header,
-        #chapter-end-summary {
+        .reader-controls, .header {
             -webkit-user-select: none;
             user-select: none;
         }
@@ -1381,18 +1305,13 @@
         html[data-reader-theme="dark"] #epub-content::selection { background: rgba(255, 196, 0, 0.35); }
 
         /* Floating chrome on the page. */
-        html[data-reader-theme="dark"] #menu-btn,
-        html[data-reader-theme="dark"] #ambient-btn { color: rgba(255, 255, 255, 0.5); }
-        html[data-reader-theme="dark"] #menu-btn:active,
-        html[data-reader-theme="dark"] #ambient-btn:active { color: rgba(255, 255, 255, 0.85); }
-        html[data-reader-theme="dark"] #reader-toc-btn img,
-        html[data-reader-theme="dark"] #search-btn img { filter: brightness(0) invert(1); }
-        html[data-reader-theme="dark"] #sync-btn .sync-ico { background: #fff; }
-        html[data-reader-theme="dark"] #sync-btn.behind .sync-ico { background: #F59E0B; }
+        html[data-reader-theme="dark"] .top-btn { color: rgba(255, 255, 255, 0.5); }
+        html[data-reader-theme="dark"] .top-btn:active { color: rgba(255, 255, 255, 0.85); }
+        html[data-reader-theme="dark"] #ambient-btn.playing { color: #b98be0; }
+        html[data-reader-theme="dark"] #sync-btn.behind { color: #F59E0B; }
         html[data-reader-theme="dark"] .status-bar { color: rgba(255, 255, 255, 0.45); }
         html[data-reader-theme="dark"] #page-progress { color: rgba(255, 255, 255, 0.5) !important; }
         html[data-reader-theme="dark"] #chapter-end-mark { color: #fff !important; }
-        html[data-reader-theme="dark"] #chapter-end-summary { filter: grayscale(1) invert(1) !important; }
 
         /* Panels, menu, popups: invert + hue-rotate, images back to normal. */
         html[data-reader-theme="dark"] #toc-overlay,
@@ -1451,24 +1370,33 @@
         <div class="page-info" id="page-info"></div>
     </div>
 
-    <!-- Settings (gear) button (top-left). Always visible; opens Reading Options.
-         Gear icon (not the hamburger) so it reads distinct from the TOC button. -->
-    <button id="menu-btn" title="Reading options" onclick="toggleMenu()">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="3"></circle>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-        </svg>
-    </button>
-
-    <!-- Floating Table-of-Contents button (right of menu btn). Always visible. -->
-    <button id="reader-toc-btn" title="Table of contents" onclick="toggleTOC()"><img src="assets/toc.png" alt="Contents"></button>
-
-    <!-- Floating in-book search button (right of TOC btn). Shown only for EPUB by
-         setupNavigation(); opens the full-screen search overlay below. -->
-    <button id="search-btn" title="Search this book" onclick="openSearch()"><img src="assets/search.png" alt="Search"></button>
-    <button id="ambient-btn" title="Ambient music" onclick="toggleAmbient()"></button>
-    <!-- #248: "Credit from here" — reset the word-credit mark to the current spot. -->
-    <button id="sync-btn" title="Credit from here" onclick="syncCreditMark()"><i class="sync-ico"></i></button>
+    <!-- Top buttons (#463). Left: the book. Right: this session. -->
+    <div class="top-btns" id="top-btns-left">
+        <button id="menu-btn" class="top-btn" title="Reading options" aria-label="Reading options" onclick="toggleMenu()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle> <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        </button>
+        <button id="reader-toc-btn" class="top-btn" title="Table of contents" aria-label="Table of contents" onclick="toggleTOC()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+        </button>
+        <button id="search-btn" class="top-btn" title="Search this book" aria-label="Search this book" onclick="openSearch()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+        </button>
+    </div>
+    <div class="top-btns" id="top-btns-right">
+        <!-- End-of-chapter summary nudge: shown by updateChapterEndAffordance() only on the
+             last page of a chapter that has a matching summary. -->
+        <button id="chapter-end-summary" class="top-btn" title="Chapter summary" aria-label="Chapter summary" onclick="openSummary()" style="display:none">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3 4.5v14c4 0 7 .5 9 2 2-1.5 5-2 9-2v-14c-4 0-7 .5-9 2zM12 6.5v14"/></svg>
+        </button>
+        <!-- Ambient music: purple while it plays (_ambIcon()). -->
+        <button id="ambient-btn" class="top-btn" title="Ambient music" aria-label="Ambient music" onclick="toggleAmbient()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>
+        </button>
+        <!-- #248: "Credit from here" — reset the word-credit mark to the current spot. -->
+        <button id="sync-btn" class="top-btn" title="Credit from here" aria-label="Credit from here" onclick="syncCreditMark()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11A8 8 0 0 0 5.6 6.6L3.5 8.7M3.5 4v4.7h4.7M4 13a8 8 0 0 0 14.4 4.4l2.1-2.1M20.5 20v-4.7h-4.7"/></svg>
+        </button>
+    </div>
     <audio id="ambient-audio" loop preload="none"></audio>
 
     <div id="reader-container">
@@ -1648,14 +1576,6 @@
         <button id="prev-btn" onclick="prevPage()">◄ Previous</button>
         <button id="next-btn" onclick="nextPage()">Next ►</button>
     </div>
-
-    <!-- End-of-chapter summary nudge. Shown by updateChapterEndAffordance()
-         only on the last page of a chapter that has a matching summary; tapping
-         opens that chapter's summary. Sits just above the bottom progress bar. -->
-    <button id="chapter-end-summary" onclick="openSummary()" title="Chapter summary"
-        style="display:none;position:fixed;top:26px;right:40px;width:28px;height:28px;z-index:9500;padding:0;
-               background:transparent;border:none;cursor:pointer;text-align:center;line-height:28px;font-size:20px;
-               filter:grayscale(1);opacity:0.5;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;">📖</button>
 
     <!-- Fixed end-of-chapter mark (#58): shown by updateChapterEndAffordance()
          only on the last page of a chapter that has NO summary — replaces the old
@@ -2025,12 +1945,10 @@
         const _ambKP = 'gr_ambient_pos_' + _ambBook;
         const _ambKL = 'gr_ambient_last_track';
         let _ambAudio = null, _ambTrackId = null, _ambWantPlay = false, _ambSaveT = 0;
-        const _AMB_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
-        const _AMB_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
 
         function _ambIcon() {
             const b = document.getElementById('ambient-btn');
-            if (b) b.innerHTML = (_ambAudio && !_ambAudio.paused) ? _AMB_PAUSE : _AMB_PLAY;
+            if (b) b.classList.toggle('playing', !!(_ambAudio && !_ambAudio.paused));
         }
         function _ambSavePos() {
             if (_ambAudio && _ambTrackId && !isNaN(_ambAudio.currentTime)) {
@@ -9362,7 +9280,7 @@
             // one, otherwise the ✦✦✦ mark. Both are fixed-position, so neither
             // adds a page (#58).
             const hasSummary = !!bookSummaries && !!_summaryForTitle(chapterTitle);
-            if (btn)  btn.style.display  = (isLastPage && hasSummary)  ? 'block' : 'none';
+            if (btn)  btn.style.display  = (isLastPage && hasSummary)  ? 'flex' : 'none';
             if (mark) mark.style.display = (isLastPage && !hasSummary && !scrollMode) ? 'block' : 'none';
         }
 
