@@ -1033,7 +1033,7 @@ function libbyLoanHoldCard(it, kind) {
     let meta, action;
     if (kind === 'holds') {
         const wait = it.isAvailable ? '<span class="text-success fw-semibold">Ready to borrow</span>'
-            : `${it.holdPosition != null ? `#${it.holdPosition}${it.holdsCount ? ' of ' + it.holdsCount : ''}` : ''}${it.estimatedWaitDays != null ? ` · ${esc(libbyWaitText(it.estimatedWaitDays))}` : ''}`;
+            : `${it.holdPosition != null ? `#${it.holdPosition}${it.holdsCount ? ' of ' + it.holdsCount : ''}` : ''}${it.estimatedWaitDays != null ? ` · ${esc(libbyWaitText(it.estimatedWaitDays))}` : ''}${it.suspended ? ' · <span class="text-warning fw-semibold">Paused</span>' : ''}`;
         meta = `<div class="small text-muted text-truncate">${lib}</div><div class="small">${wait}</div>${it.placedDate ? `<div class="small text-muted">Placed ${esc(String(it.placedDate).slice(0, 10))}</div>` : ''}`;
         // Ready holds get a Borrow button: ebooks (#203) claim on the hold's OWN
         // card then ride the acsm pipeline (download → confirm import → return);
@@ -1045,7 +1045,10 @@ function libbyLoanHoldCard(it, kind) {
                    onclick="libbyBorrowHoldAudio('${tid}','${cid}',this)"><i class="fas fa-headphones me-1"></i>Borrow &amp; Download</button>`
             : `<button class="btn btn-sm btn-success w-100 mt-1" data-title="${esc(it.title || '')}" data-author="${esc(it.author || '')}"
                    onclick="libbyBorrowHold('${tid}','${cid}',this)"><i class="fas fa-book-open me-1"></i>Borrow &amp; Download</button>`;
-        action = it.isAvailable ? borrowBtn + cancelBtn : cancelBtn;
+        // #497: same popup as Check Libby: every library's wait, move or swap the hold.
+        const moveBtn = `<button class="btn btn-sm btn-outline-primary w-100 mt-1" data-title="${esc(it.title || '')}" data-author="${esc(it.author || '')}"
+            onclick="grCheckLibby(encodeURIComponent(this.dataset.title),encodeURIComponent(this.dataset.author))"><i class="fas fa-right-left me-1"></i>Compare libraries</button>`;
+        action = it.isAvailable ? borrowBtn + cancelBtn : moveBtn + cancelBtn;
     } else {
         const due = it.expireDate || it.dueDate || it.expires;
         const left = (it.daysLeft != null) ? `${it.daysLeft} day${it.daysLeft === 1 ? '' : 's'} left` : (due ? `Due ${esc(String(due).slice(0, 10))}` : '');
