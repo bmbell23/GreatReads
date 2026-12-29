@@ -20,6 +20,7 @@ os.environ["ABS_DB_PATH"] = os.path.join(_TMP, "no-abs.db")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
 from greatreads.config import settings  # noqa: E402
 from greatreads.database import Base, SessionLocal, engine, create_tables  # noqa: E402
@@ -39,6 +40,11 @@ def db():
     Base.metadata.drop_all(bind=engine)
     create_tables()
     session = SessionLocal()
+    # Not ORM tables, so drop_all leaves them: without this, book 1 of one test inherits
+    # the saved position and page map of book 1 in the test before.
+    for table in ("ereader_progress", "ereader_app_kv"):
+        if session.execute(text("SELECT 1 FROM sqlite_master WHERE name=:t"), {"t": table}).scalar():
+            session.execute(text(f"DELETE FROM {table}"))
     session.add(User(username="brandon", email="b@example.test", password_hash="x"))
     session.commit()
     try:
