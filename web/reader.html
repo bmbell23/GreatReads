@@ -1571,6 +1571,17 @@
             </div>
         </div>
 
+        <!-- Auto-scroll (#489): shown in scroll mode only. -->
+        <div class="setting-group" id="roll-hand-group">
+            <span class="setting-label">Hand scroll</span>
+            <div class="setting-controls">
+                <div class="pill-toggle" id="roll-hand-pills">
+                    <button data-v="on"    onclick="setRollHand('on')">Keeps rolling</button>
+                    <button data-v="pause" onclick="setRollHand('pause')">Pauses</button>
+                </div>
+            </div>
+        </div>
+
         <!-- Page turning (#464). Swipes always work, both ways. -->
         <div class="setting-group">
             <span class="setting-label">Side taps</span>
@@ -3401,8 +3412,9 @@
                 _scrollRaf = requestAnimationFrame(() => { _scrollRaf = 0; _onScrollFrame(); });
             }, { passive: true });
             viewport.addEventListener('touchmove', () => _cancelScrollAnim(), { passive: true });
-            viewport.addEventListener('wheel',     () => { _cancelScrollAnim(); stopRoll(); }, { passive: true });
-            viewport.addEventListener('touchcancel', () => stopRoll(), { passive: true });   // native scroll took over
+            viewport.addEventListener('wheel',     () => { _cancelScrollAnim(); _rollByHand(); }, { passive: true });
+            // Native scroll took over: no more touch events for this finger.
+            viewport.addEventListener('touchcancel', () => { _rollHeld = false; _rollByHand(); }, { passive: true });
             // Late images and web fonts change the book's height after layout. The browser
             // holds the text still by itself; only the page counts need redoing.
             _scrollObserver = new ResizeObserver(() => {
@@ -3449,7 +3461,7 @@
         function _onScrollFrame() {
             if (!scrollMode || _scrollFrozen) return;
             const top = _scrollEl().scrollTop;
-            if (!_scrollAnim && !_roll && Math.abs(top - _scrollExpected) > 2) {
+            if (!_scrollAnim && (!_roll || _roll.hand) && Math.abs(top - _scrollExpected) > 2) {
                 _scrollExpected = top;
                 _scrollMoved = true;
                 _userNavigated = true;
@@ -3519,7 +3531,25 @@
         const ROLL_WPM_KEY = 'ereader.rollWpm';
         const ROLL_MIN = 60, ROLL_MAX = 800, ROLL_STEP = 10;
         const ROLL_IDLE_MS = 20 * 60 * 1000;     // no touch for this long: probably asleep
-        let _roll = null;           // {pos, last, raf, shift, n} while rolling
+        // {pos, last, raf, shift, n, hand} while rolling. `hand` is set while the reader is
+        // scrolling by hand: {top, at}, where the text last was and when it last moved (#489).
+        let _roll = null;
+        const ROLL_HAND_KEY = 'ereader.rollHand';    // 'on' (default) | 'pause'
+        const ROLL_REST_MS = 250;                    // this long without moving: a fling is over
+        let rollHandPref = 'on';
+        try { if (localStorage.getItem(ROLL_HAND_KEY) === 'pause') rollHandPref = 'pause'; } catch (e) {}
+        function setRollHand(v) {
+            rollHandPref = v;
+            try { localStorage.setItem(ROLL_HAND_KEY, v); } catch (e) {}
+            updateScrollModeButtons();
+        }
+        // The reader has started moving the text: let go of it, or stop altogether.
+        function _rollByHand() {
+            if (!_roll) return;
+            if (rollHandPref === 'pause') { stopRoll(); return; }
+            _rollTouchAt = performance.now();
+            if (!_roll.hand) _roll.hand = { top: _scrollEl().scrollTop, at: _rollTouchAt };
+        }
         let _rollHeld = false;      // finger down: hold the text still under it
         let _rollTouchAt = 0;
         let _rollWpm = null, _rollBarTimer = null, _rollWords = 0;
@@ -3580,7 +3610,13 @@
             // Cap the step so a hiccup slows the text down instead of making it leap.
             const dt = roll.last ? Math.min(100, now - roll.last) : 0;
             roll.last = now;
-            if (!_rollHeld && dt > 0) {
+            if (roll.hand) {
+                // Hands off until the finger is up and the text has come to rest, then carry
+                // on from there. The sub-pixel shift stays put, so nothing jumps.
+                const top = _scrollEl().scrollTop;
+                if (_rollHeld || top !== roll.hand.top) roll.hand = { top, at: now };
+                else if (now - roll.hand.at > ROLL_REST_MS) { roll.pos = top + roll.shift; roll.hand = null; }
+            } else if (!_rollHeld && dt > 0) {
                 roll.pos = Math.min(_scrollMax, roll.pos + _rollPxPerMs() * dt);
                 const el = _scrollEl();
                 el.scrollTop = Math.floor(roll.pos);
@@ -3605,7 +3641,7 @@
             content.style.transform = 'none';
             content.style.willChange = '';      // back to pixel-sharp text
             const el = _scrollEl();
-            if (!_scrollFrozen && roll.shift) { el.scrollTop = roll.pos; _scrollExpected = el.scrollTop; }
+            if (!_scrollFrozen && roll.shift && !roll.hand) { el.scrollTop = roll.pos; _scrollExpected = el.scrollTop; }
             _onScrollSettled();        // save the exact line now
             if (quiet) document.getElementById('roll-bar').classList.remove('show');
             else _showRollBar(4000);
@@ -3632,6 +3668,10 @@
             if (g) g.style.display = format.toLowerCase() === 'epub' ? '' : 'none';
             document.getElementById('mode-pages')?.classList.toggle('active', !scrollMode);
             document.getElementById('mode-scroll')?.classList.toggle('active', scrollMode);
+            const h = document.getElementById('roll-hand-group');
+            if (h) h.style.display = scrollMode && format.toLowerCase() === 'epub' ? '' : 'none';
+            document.querySelectorAll('#roll-hand-pills button')
+                .forEach(b => b.classList.toggle('active', b.dataset.v === rollHandPref));
         }
         function setScrollMode(on) {
             if (!!on === scrollMode) return;
@@ -9522,7 +9562,7 @@
 
             viewport.addEventListener('touchmove', (e) => {
                 const t = e.changedTouches[0];
-                if (_roll && Math.abs(t.screenX - touchStartX) + Math.abs(t.screenY - touchStartY) > 10) stopRoll();
+                if (_roll && Math.abs(t.screenX - touchStartX) + Math.abs(t.screenY - touchStartY) > 10) _rollByHand();
             }, { passive: true });
             viewport.addEventListener('touchend', (e) => {
                 _rollHeld = false;
