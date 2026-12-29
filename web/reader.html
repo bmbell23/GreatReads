@@ -171,6 +171,12 @@
             margin-left: 0;
             margin-right: 0;
         }
+        /* The browser's own 40px indents would swamp the side margin (#490). */
+        #epub-content blockquote, #epub-content figure { margin-left: 1.2em; margin-right: 1.2em; }
+        #epub-content ul, #epub-content ol { padding-left: 1.6em; }
+        #epub-content dd { margin-left: 1.2em; }
+        /* Some books wrap ALL their text in blockquotes: there they mean nothing. */
+        #epub-content.quotes-are-body blockquote { margin-left: 0; margin-right: 0; }
         /* Scroll mode (#459): the viewport shrinks to the band between the top icons
            and the bottom stats, and scrolls the book natively as one long column.
            60px / 40px mirror paged mode's top / bottom padding (SCROLL_TOP/BOTTOM). */
@@ -1493,6 +1499,14 @@
             </div>
         </div>
 
+        <div class="setting-group" id="side-pad-group">
+            <span class="setting-label">Margins</span>
+            <div class="setting-controls">
+                <input type="range" class="font-slider" id="side-pad-slider" aria-label="Side margins"
+                       min="8" max="60" step="4" oninput="setSidePad(this.value)">
+            </div>
+        </div>
+
         <!-- Brightness (#50). Locks the screen to a fixed level so the phone's
              auto-brightness can't fade the page mid-read. Sun icons flank the
              slider, mirroring the physical-book reading session's control. -->
@@ -2557,7 +2571,13 @@
         let columnStride = 0;     // columnWidth + columnGap (must equal pageWidth)
         let currentColumnCount = 1; // live: 1 (single page) or 2 (dual page).
                                   // Set by calculatePages(); read by margin/long-press logic.
-        const SIDE_PADDING = 40;  // visual gutter on each side of the visible column
+        // Gutter on each side of the text, in px. A setting, per device (#490).
+        const SIDE_PAD_KEY = 'ereader.sidePad', SIDE_PAD_DEFAULT = 28, SIDE_PAD_MIN = 8, SIDE_PAD_MAX = 60;
+        let sidePad = SIDE_PAD_DEFAULT;
+        try {
+            const v = parseInt(localStorage.getItem(SIDE_PAD_KEY), 10);
+            if (v >= SIDE_PAD_MIN && v <= SIDE_PAD_MAX) sidePad = v;
+        } catch (e) {}
         // Anchor of the first paragraph on the most recently rendered page.
         // Updated at the end of renderEpubPage(), when columnStride /
         // currentEpubPage / the DOM are guaranteed to be consistent. Read
@@ -2600,6 +2620,11 @@
             const epubContent = document.getElementById('epub-content');
             epubContent.innerHTML = contentDiv.innerHTML;
             epubContent.style.fontSize = fontSize + 'px';
+            const quoted = Array.from(epubContent.querySelectorAll('blockquote'))
+                .reduce((n, q) => n + (q.parentElement.closest('blockquote') ? 0 : q.textContent.length), 0);
+            epubContent.classList.toggle('quotes-are-body', quoted > epubContent.textContent.length / 2);
+            const padSlider = document.getElementById('side-pad-slider');
+            if (padSlider) padSlider.value = sidePad;
             // Re-apply persisted display prefs (alignment / font-family /
             // hyphenation / flip) now that the element actually has content.
             applyReaderPrefs();
@@ -3225,7 +3250,7 @@
         let _scrollViewH = 0;       // height of the scrolling band
         let _scrollStride = 0;      // one virtual page: a screenful minus one line of overlap
         let _scrollMax = 0;         // last reachable scrollTop
-        let _scrollPad = SIDE_PADDING;
+        let _scrollPad = sidePad;
         let _scrollTextH = 0;       // book height the numbers above were computed for
         let _scrollFrozen = true;   // layout in flux: ignore scroll events until re-rendered
         let _scrollExpected = 0;    // where WE last put scrollTop; anything else is the reader
@@ -3363,7 +3388,9 @@
             currentColumnCount = 1;
             clearDualPageChapterBreaks();
             _scrollViewH = Math.max(120, vpHeight - SCROLL_TOP - SCROLL_BOTTOM);
-            _scrollPad   = Math.max(SIDE_PADDING, Math.floor((pageWidth - SCROLL_MAX_TEXT) / 2));
+            _scrollPad   = Math.max(sidePad,
+                // Wide screens: the setting widens or narrows the column around its usual width.
+                Math.floor((pageWidth - SCROLL_MAX_TEXT) / 2) + 2 * (sidePad - SIDE_PAD_DEFAULT));
             viewport.style.width  = pageWidth + 'px';
             viewport.style.height = _scrollViewH + 'px';
             Object.assign(content.style, {
@@ -3702,7 +3729,7 @@
                 const rects = el.getClientRects();
                 const r = (rects && rects.length) ? rects[0] : el.getBoundingClientRect();
                 const left = _pagedLeft(r, box);
-                return Math.round((left - SIDE_PADDING) / colWidth);
+                return Math.round((left - sidePad) / colWidth);
             });
 
             let shift = 0;
@@ -3816,16 +3843,16 @@
             // each page turn drifts by the mismatch, exposing more of the
             // next column on the right side — the "leaking next page" bug.
             //
-            // We pick columnGap = 2 * SIDE_PADDING (so half a gap lives on
+            // We pick columnGap = 2 * sidePad (so half a gap lives on
             // each side of every column as its gutter) and derive columnWidth
-            // from the invariant. Container padding-left/right = SIDE_PADDING
+            // from the invariant. Container padding-left/right = sidePad
             // gives the FIRST page its left/right gutters; for every other
             // page the gutters come from the column-gap on either side.
-            const columnGap = 2 * SIDE_PADDING;
+            const columnGap = 2 * sidePad;
             const columnWidth = Math.floor(pageWidth / columnCount) - columnGap;
 
-            content.style.paddingLeft = SIDE_PADDING + 'px';
-            content.style.paddingRight = SIDE_PADDING + 'px';
+            content.style.paddingLeft = sidePad + 'px';
+            content.style.paddingRight = sidePad + 'px';
             content.style.columnGap = columnGap + 'px';
             content.style.columnWidth = columnWidth + 'px';
             content.style.columnCount = columnCount;
@@ -4425,6 +4452,14 @@
             const label = document.getElementById('font-size-label');
             if (label) label.textContent = fontSize;
             saveFontSizePref();
+            scheduleFontReflow();
+        }
+
+        // Side margins (#490): same one-anchor-per-drag path as the font size.
+        function setSidePad(v) {
+            if (fontChangeAnchor == null) fontChangeAnchor = captureReadingAnchor();
+            sidePad = Math.max(SIDE_PAD_MIN, Math.min(SIDE_PAD_MAX, parseInt(v, 10) || SIDE_PAD_DEFAULT));
+            try { localStorage.setItem(SIDE_PAD_KEY, String(sidePad)); } catch (e) {}
             scheduleFontReflow();
         }
 
@@ -6417,8 +6452,8 @@
             const cc = currentColumnCount || 1;
             const slot = (pageWidth || window.innerWidth) / cc;
             const k = Math.max(0, Math.min(cc - 1, Math.floor(x / slot)));
-            const left = k * slot + SIDE_PADDING;
-            return { k, left, right: left + slot - 2 * SIDE_PADDING };
+            const left = k * slot + sidePad;
+            return { k, left, right: left + slot - 2 * sidePad };
         }
 
         function _rawCaretAt(x, y) {
