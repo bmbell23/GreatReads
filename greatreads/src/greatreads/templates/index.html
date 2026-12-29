@@ -300,10 +300,10 @@ async function loadDailyGoals(quiet = false) {
 }
 
 // Media icon + color (themes the card by the reading's designated media for now).
-// onColor = text drawn ON the color; orange is too light for small white type.
+// onColor = text drawn ON the color; white on every format, orange included (#507).
 function getMediaStyle(media) {
     if (media === 'Ebook')    return { icon: 'tablet-alt', color: '#0066CC', onColor: '#fff', ink: 'var(--gr-blue-text)' };
-    if (media === 'Audio')    return { icon: 'headphones', color: '#FF6600', onColor: '#1f1000', ink: '#FF6600' };
+    if (media === 'Audio')    return { icon: 'headphones', color: '#FF6600', onColor: '#fff', ink: '#FF6600' };
     if (media === 'Physical') return { icon: 'book',       color: '#6B4BA3', onColor: '#fff', ink: 'var(--gr-purple-text)' };
     return { icon: 'question', color: '#6c757d', onColor: '#fff', ink: 'var(--gr-muted)' };
 }
