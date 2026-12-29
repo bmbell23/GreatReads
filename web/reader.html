@@ -3374,6 +3374,46 @@
             if (!scrollMode) return cs.page <= currentEpubPage;
             return cs.y <= _scrollEl().scrollTop + (_scrollAtEnd() ? _scrollViewH : 4);
         }
+        // What the bottom rows show in scroll mode goes by the middle of the screen, about
+        // where the eye is, not by virtual pages: those lag up to a screen behind (#488).
+        function _readingY() { return _scrollEl().scrollTop + _scrollViewH * (_scrollAtEnd() ? 1 : 0.5); }
+        // The chapter there: its index, how far in, and its length. Null without a chapter map.
+        function _chapterAtLine() {
+            if (!chapterStarts.length || !_scrollStride) return null;
+            const y = _readingY();
+            let idx = 0;
+            while (idx + 1 < chapterStarts.length && chapterStarts[idx + 1].y <= y) idx++;
+            const cur = chapterStarts[idx], next = chapterStarts[idx + 1];
+            const end = next ? next.y : _scrollTextH;
+            return { title: cur.title, into: Math.max(0, y - cur.y), left: Math.max(0, end - y), length: end - cur.y };
+        }
+        function _showScrollChapter() {
+            const ch = _chapterAtLine();
+            if (!ch) return;
+            const total = Math.max(1, Math.ceil(ch.length / _scrollStride));
+            const page  = Math.min(total, Math.floor(ch.into / _scrollStride) + 1);
+            document.getElementById('progress-chapter').textContent = `${page}/${total} ${(page / total * 100).toFixed(1)}%`;
+            document.getElementById('progress-title').textContent = ch.title;
+        }
+        // Seconds left in the chapter and the book. While the text holds still the clock
+        // keeps running; moving down by what was read in that time cancels it out, so
+        // reading a screen and then scrolling past it doesn't make the numbers jump.
+        let _stillSec = 0, _stillTop = null, _stillAt = 0;
+        function _scrollTimeLeft(avgSec) {
+            const now = performance.now(), top = _scrollEl().scrollTop;
+            const dt = document.visibilityState === 'hidden' ? 0 : Math.min(2, (now - _stillAt) / 1000);
+            const moved = _stillTop == null ? 0 : top - _stillTop;
+            _stillAt = now; _stillTop = top;
+            if (_roll) avgSec = _scrollStride / _rollPxPerMs() / 1000;   // it moves at this speed
+            if (avgSec == null) { _stillSec = 0; return { chapter: null, book: null }; }
+            const secPerPx = avgSec / _scrollStride;
+            _stillSec = _roll || moved < -2 ? 0
+                : Math.max(0, Math.min(avgSec, _stillSec + dt - moved * secPerPx));   // one screen at most
+            const left = px => Math.max(0, px * secPerPx - _stillSec);
+            const ch = _chapterAtLine();
+            const storyEnd = Math.min(_scrollTextH, _contentEnd * totalPages * _scrollStride);
+            return { chapter: ch && left(ch.left), book: left(storyEnd - _readingY()) };
+        }
         // Page index one past a chapter, given the entry after it.
         function _chapterEndPage(next) {
             if (!next) return totalPages;
@@ -4422,6 +4462,7 @@
             if (chEl) chEl.textContent = chText;
             const titleEl = document.getElementById('progress-title');
             if (titleEl) titleEl.textContent = chTitle;
+            if (scrollMode) _showScrollChapter();
 
             updateReadingSpeedUI();
             if (save) saveReadingState();
@@ -4886,9 +4927,15 @@
                 chRemain = Math.max(0, chEnd - currentEpubPage) * avgSec;
             }
 
+            if (scrollMode) {
+                ({ chapter: chRemain, book: bookRemain } = _scrollTimeLeft(avgSec));
+                _showScrollChapter();
+            }
+
             document.getElementById('metric-chapter-remain').textContent =
                 chRemain != null ? _fmtHMS(chRemain) : '—';
-            document.getElementById('metric-page-now').textContent = pageSecNow + 's';
+            // Scrolling has no page to be "on", so only the average for a screenful is shown.
+            document.getElementById('metric-page-now').textContent = scrollMode ? '' : pageSecNow + 's';
             // #293: label both values and separate them with '·', not '/'.
             // words-per-MINUTE over words-per-PAGE is not a ratio — the bare
             // "250 / 310" read as a fraction of something. Each value now
@@ -4902,7 +4949,7 @@
                     ? `${wpm != null ? wpm : '—'}wpm·${wpp != null ? Math.round(wpp) : '—'}wpp`
                     : '—';
             document.getElementById('metric-page-avg').textContent =
-                avgSec != null ? Math.round(avgSec) + 's' : '—';
+                avgSec != null ? Math.round(avgSec) + (scrollMode ? 's/page' : 's') : '—';
             document.getElementById('metric-book-remain').textContent =
                 bookRemain != null ? _fmtHMS(bookRemain) : '—';
         }
