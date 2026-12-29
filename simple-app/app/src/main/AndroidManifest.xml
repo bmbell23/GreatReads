@@ -16,6 +16,10 @@
     <!-- #277: hand a downloaded APK to the package installer so updating is one
          tap in-app instead of a browser download + file-manager hunt. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- #482: install our own updates without asking (Android 12+). -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- #482: the hourly update check survives a reboot. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="true"
@@ -49,6 +53,13 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </service>
+
+        <!-- #482: checks for a new build in the background and installs it. -->
+        <service
+            android:name=".AutoUpdater"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".AutoUpdater$Result" android:exported="false" />
 
         <!-- Routes hardware media-button broadcasts to the active MediaSession. -->
         <receiver

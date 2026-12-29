@@ -229,6 +229,11 @@ public class MainActivity extends Activity {
                     v.removeCallbacks(rehideNavBar);
                     v.postDelayed(rehideNavBar, REHIDE_NAV_DELAY_MS);
                 }
+                // Keep the reader's search box above the keyboard. Ours to do: from target 35
+                // Android ignores setDecorFitsSystemWindows(true) (#482).
+                View content = findViewById(android.R.id.content);
+                if (content != null) content.setPadding(0, 0, 0, systemBarsRequested
+                    ? insets.getInsets(WindowInsets.Type.navigationBars() | WindowInsets.Type.ime()).bottom : 0);
                 return v.onApplyWindowInsets(insets);
             });
         } else {
@@ -1389,8 +1394,8 @@ public class MainActivity extends Activity {
             // Controller ONLY on API 30+. Mixing the deprecated
             // setSystemUiVisibility() flags here resets the controller's state
             // and lets the status bar slip back in (transparent but present).
-            // Restore edge-to-edge in case releaseImmersive() turned it off.
-            getWindow().setDecorFitsSystemWindows(false);
+            // Drops releaseImmersive()'s keyboard padding (the insets listener in onCreate).
+            getWindow().getDecorView().requestApplyInsets();
             WindowInsetsController c = getWindow().getInsetsController();
             if (c != null) {
                 // Status bar can still be pulled down transiently by a swipe.
@@ -1436,14 +1441,14 @@ public class MainActivity extends Activity {
     }
 
     private void releaseImmersive() {
-        // Called while the web UI needs the soft keyboard (in-book search). We
-        // let the decor fit system windows again so the IME resizes the content
+        // Called while the web UI needs the soft keyboard (in-book search). The insets
+        // listener pads the content by the keyboard's height while systemBarsRequested
         // (the search box stays above the keyboard), but we KEEP the status bar
         // hidden (this only runs inside a book) and keep the
         // nav pill visible. hideSystemBars()/applyImmersive() restores
         // edge-to-edge afterwards.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            getWindow().setDecorFitsSystemWindows(true);
+            getWindow().getDecorView().requestApplyInsets();
             WindowInsetsController c = getWindow().getInsetsController();
             if (c != null) {
                 c.setSystemBarsBehavior(
@@ -2031,6 +2036,58 @@ public class MainActivity extends Activity {
                 wv.loadUrl(HOME_URL);
             });
         }).start();
+    }
+
+    // #482: started and not stopped. An update must never land while he's looking.
+    static volatile boolean sOnScreen = false;
+    private static volatile long sLeftAt = 0;
+    private static final long BOOK_AWAY_MS = 30 * 60 * 1000L;
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        sOnScreen = true;
+        AutoUpdater.schedulePeriodic(getApplicationContext());
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // During a fold the new activity can start before the old one stops.
+        if (cur() == this) {
+            sLeftAt = android.os.SystemClock.elapsedRealtime();
+            sOnScreen = false;
+            AutoUpdater.scheduleSoon(getApplicationContext());
+        }
+    }
+
+    /**
+     * #482: may the process be replaced now? False on screen, while an audiobook is in use,
+     * for half an hour after leaving an open book (a glance away is still reading), or when the
+     * page holds something a restart would lose (the physical reading timer, typed text).
+     * Blocking; call off the main thread. No answer from the page counts as no.
+     */
+    static boolean canRestartForUpdate() {
+        if (sOnScreen || PlaybackService.inUse()) return false;
+        final WebView wv = sWebView;
+        if (wv != null && sBookOpen
+                && android.os.SystemClock.elapsedRealtime() - sLeftAt < BOOK_AWAY_MS) return false;
+        if (wv != null) {
+            final java.util.concurrent.CountDownLatch answered = new java.util.concurrent.CountDownLatch(1);
+            final boolean[] free = { false };
+            // Not wv.post: a detached view only queues it until it is attached again.
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                wv.evaluateJavascript("!!(window.grUpdateBusy && window.grUpdateBusy())", v -> {
+                free[0] = "false".equals(v);
+                answered.countDown();
+            }));
+            try {
+                if (!answered.await(3, java.util.concurrent.TimeUnit.SECONDS) || !free[0]) return false;
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+        return !sOnScreen && !PlaybackService.inUse();
     }
 
     @Override
