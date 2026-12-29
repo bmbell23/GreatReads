@@ -1988,6 +1988,23 @@ function grUpdatePhysicalProgress(addMinutes, session) {
     // midnight = a new day's row). Load the saved total, then add any minutes
     // handed in from a just-finished reading session. The +/- stepper edits the
     // total; Save overwrites today's logged minutes with it. (#39/#40)
+    // After a timed sitting the popup confirms both ends of it (#501); opened by hand it
+    // offers the timer first, with logging by hand below.
+    const timed = !!(session && session.startMs) && totalPages > 0;
+    const startEl = document.getElementById('upStartPage');
+    document.getElementById('upTitle').textContent = timed ? 'Finish sitting' : 'Read on paper';
+    document.getElementById('upStartBtn').classList.toggle('d-none', timed);
+    document.getElementById('upManualHead').classList.toggle('d-none', timed);
+    document.getElementById('upStartPageWrap').classList.toggle('d-none', !timed);
+    document.getElementById('upPageLabel').textContent = timed ? 'Finished on page' : "Page you're on now";
+    const startPage = timed ? Math.round(session.startPct / 100 * totalPages) : 0;
+    startEl.value = startPage;
+    startEl.max = totalPages;
+    // One id per sitting, so saving twice can't count it twice.
+    const sessionId = (window.crypto && window.crypto.randomUUID)
+        ? window.crypto.randomUUID()
+        : ('phys-' + Date.now() + '-' + Math.floor(Math.random() * 1e9));
+
     const minEl = document.getElementById('upMinutes');
     const extra = Math.max(0, parseInt(addMinutes) || 0);
     minEl.value = extra;
@@ -2013,7 +2030,7 @@ function grUpdatePhysicalProgress(addMinutes, session) {
     if (totalPages > 0) {
         pageWrap.style.display = '';
         pctWrap.style.display = 'none';
-        pageEl.value = reading.current_progress_page || '';
+        pageEl.value = (timed ? startPage : reading.current_progress_page) || '';
         pageEl.max = totalPages;
         document.getElementById('upTotalPages').textContent = `of ${totalPages}`;
     } else {
@@ -2024,10 +2041,16 @@ function grUpdatePhysicalProgress(addMinutes, session) {
     }
 
     document.getElementById('upSaveBtn').onclick = async () => {
-        let pct;
+        let pct, startPct = session ? session.startPct || 0 : 0;
         if (totalPages > 0) {
-            const p = parseInt(pageEl.value);
-            if (isNaN(p)) { showToast('Enter a page number', 'warning'); return; }
+            const p = grReadPage(pageEl, totalPages);
+            if (p === null) return;
+            if (timed) {
+                const s = grReadPage(startEl, totalPages);
+                if (s === null) return;
+                if (p < s) { showToast(`Page ${p} is before the page you started on (${s})`, 'warning'); return; }
+                startPct = s / totalPages * 100;
+            }
             pct = (p / totalPages) * 100;
         } else {
             pct = parseFloat(pctEl.value);
@@ -2050,12 +2073,11 @@ function grUpdatePhysicalProgress(addMinutes, session) {
         // From a timed reading session → also record a per-sitting Physical session
         // row (#78): minutes from the timer, words from this session's % delta.
         if (session && session.startMs) {
-            params.session_id = (window.crypto && window.crypto.randomUUID)
-                ? window.crypto.randomUUID()
-                : ('phys-' + Date.now() + '-' + Math.floor(Math.random() * 1e9));
+            params.session_id = sessionId;
             params.session_start_ms = session.startMs;
             params.session_seconds = Math.round(session.seconds || 0);
-            params.start_percent = session.startPct || 0;
+            params.start_percent = startPct;
+            if (timed) params.start_confirmed = true;
         }
         // #370: through the outbox — offline (or unreachable) the sitting is queued on
         // the phone and replayed later (idempotent by flush_id / session_id).
@@ -2138,7 +2160,7 @@ function _fmtTimer(sec) {
 }
 function _sessTick() { const t = document.getElementById('sessTimer'); if (t) t.textContent = _fmtTimer(_sessElapsedSec()); }
 
-function grStartReadingSession() {
+async function grStartReadingSession() {
     const reading = grActivePhysicalReading;
     if (!reading) return;
     // Physical reading is page-based — require a page count first (#41). Route to
@@ -2152,9 +2174,49 @@ function grStartReadingSession() {
     const pm = bootstrap.Modal.getInstance(document.getElementById('physProgressModal'));
     if (pm) pm.hide();
 
+    // #501: a sitting runs from a confirmed page to a confirmed page. Paper to paper, the
+    // last page is already confirmed. Otherwise (another format moved the position, this
+    // is the first sitting, or the server can't say) ask, with our best guess filled in.
+    const local = { ask: true, page: reading.current_progress_page || 0 };
+    const at = (reading.gr_local_at || grIsOffline()) ? local
+        : await Promise.race([
+            apiCall(`/readings/${reading.id}/paper-start`, { silent: true }).catch(() => local),
+            new Promise(done => setTimeout(() => done(local), 2500)),
+        ]) || local;
+    if (!at.ask) { _sessBegin(reading, at.percent); return; }
+
+    const total = reading.book.page_count;
+    const pageEl = document.getElementById('psPage');
+    document.getElementById('psBookTitle').textContent = reading.book.title || '';
+    document.getElementById('psHint').textContent = `of ${total}. ` + (at.page ? 'This is our best guess, so check it against the book.' : '');
+    pageEl.max = total;
+    pageEl.value = at.page || '';
+    const modalEl = document.getElementById('physStartModal');
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    document.getElementById('psForm').onsubmit = (e) => {
+        e.preventDefault();
+        const p = grReadPage(pageEl, total);
+        if (p === null) return;
+        modal.hide();
+        _sessBegin(reading, p / total * 100);
+    };
+    modalEl.addEventListener('shown.bs.modal', () => pageEl.select(), { once: true });
+    modal.show();
+}
+
+// The page typed into `el`, or null (after telling the user) when it isn't in the book.
+function grReadPage(el, total) {
+    const p = parseInt(el.value);
+    if (p >= 0 && p <= total) return p;
+    showToast(`Enter a page from 0 to ${total}`, 'warning');
+    return null;
+}
+
+function _sessBegin(reading, startPct) {
+    if (_sess) return;
     const _sessNow = Date.now();
     _sess = { readingId: reading.id, accSec: 0, startMs: _sessNow, origStartMs: _sessNow, running: true, tid: null,
-              startPct: (reading.current_progress_percent || 0) };  // origStartMs = true session start, never reset on resume (#89); startMs = current running segment's start; startPct = session start position (#78)
+              startPct };  // origStartMs = true session start, never reset on resume (#89); startMs = current running segment's start; startPct = session start position (#78)
     _grForceWake = true;   // never let the screen time out during a reading session
     document.getElementById('sessBookTitle').textContent = (reading.book && reading.book.title) || '';
     document.getElementById('sessState').textContent = 'Reading…';
