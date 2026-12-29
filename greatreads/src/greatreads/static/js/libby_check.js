@@ -218,15 +218,19 @@ let _libbyHarvestCards = null;          // Set of cardId strings, null = not loa
 // from the same status call. Sorted last and flagged, so the picker never quietly
 // defaults to a card that will only fail once you press Borrow.
 let _libbyDeadCards = new Map();
-async function libbyLoadHarvestCards() {
-    if (_libbyHarvestCards) return _libbyHarvestCards;
+// #497: name + hold slots per card (cardId → {name, holds, holdLimit}), same status call.
+let _libbyCardInfo = new Map();
+async function libbyLoadHarvestCards(force) {
+    if (_libbyHarvestCards && !force) return _libbyHarvestCards;
     try {
         const r = await GreatReads.apiCall('/libby/cards/status', { silent: true });
         const cards = (r && r.cards) || [];
         _libbyHarvestCards = new Set(cards.filter(c => c.can_harvest).map(c => String(c.cardId)));
         _libbyDeadCards = new Map(cards.filter(c => c.card_expired || c.auth_error)
             .map(c => [String(c.cardId), c.auth_error || { reason: 'expired' }]));
+        _libbyCardInfo = new Map(cards.map(c => [String(c.cardId), c]));
     } catch (e) {
+        if (_libbyHarvestCards) return _libbyHarvestCards;   // a failed refresh keeps what we had
         _libbyHarvestCards = new Set();   // fail CLOSED: unknown => warn, never over-promise
     }
     return _libbyHarvestCards;
@@ -264,7 +268,165 @@ function _libbyFmtLibs(fmt) {
     return libs.sort((a, b) =>
         ((libbyCardDead(a.cardId) ? 1 : 0) - (libbyCardDead(b.cardId) ? 1 : 0)) ||
         ((b.isAvailable ? 1 : 0) - (a.isAvailable ? 1 : 0)) ||
+        (a.isAvailable ? 0 : _libbyWaitDays(a) - _libbyWaitDays(b)) ||   // #497: shortest wait first
         ((libbyCanHarvest(b.cardId) ? 1 : 0) - (libbyCanHarvest(a.cardId) ? 1 : 0)));
+}
+const _libbyWaitDays = l => (l.estimatedWaitDays == null ? 99999 : l.estimatedWaitDays);
+
+// ── Holds by library (#497) ─────────────────────────────────────────────────
+// The search row only knows THAT a title is on hold, not where, so the popup reads the
+// real holds list. null = not loaded (or failed): fall back to the plain badge.
+let _libbyHolds = null;
+let _libbyHoldPanel = null;    // {media, kind:'swap'} | {media, kind:'cancel', cardId}
+let _libbyHoldBusy = null;     // media whose hold is being changed right now
+async function libbyLoadHolds() {
+    try {
+        const r = await GreatReads.apiCall('/libby/holds', { silent: true });
+        _libbyHolds = (r && Array.isArray(r.holds)) ? r.holds : null;
+    } catch (e) { _libbyHolds = null; }
+}
+// Your holds on this book in this format: by edition id, or same title + author when
+// the hold sits on an edition the search didn't return.
+function _libbyHeld(media, fmt) {
+    if (!_libbyHolds || !fmt) return [];
+    const ids = new Set([String(fmt.titleId), ...(fmt.libraries || []).map(l => String(l.titleId))]);
+    const norm = s => (s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const c = libbyActive || {};
+    return _libbyHolds.filter(h => ids.has(String(h.id))
+        || (h.holdType === media && norm(h.title) === norm(c.title) && norm(h.author) === norm(c.author)));
+}
+function _libbyCardName(cardId, fallback) {
+    const i = _libbyCardInfo.get(String(cardId));
+    return (i && i.name) || fallback || 'this library';
+}
+function _libbyCardFull(cardId) {
+    const i = _libbyCardInfo.get(String(cardId));
+    return !!(i && i.holdLimit != null && i.holds != null && Number(i.holds) >= Number(i.holdLimit));
+}
+function _libbyHoldState(h) {
+    if (h.isAvailable) return 'ready to borrow';
+    return [h.holdPosition != null ? `#${h.holdPosition} in line` : '',
+        h.estimatedWaitDays != null ? libbyWaitText(h.estimatedWaitDays) : '',
+        h.suspended ? 'paused' : ''].filter(Boolean).join(' · ');
+}
+// The hold button for the SELECTED library: nothing to do, move, or place.
+function _libbyHoldAction(media, held, sel, cls) {
+    if (_libbyHoldBusy === media)
+        return '<button class="btn btn-sm btn-outline-secondary" disabled><span class="spinner-border spinner-border-sm me-1"></span>Working…</button>';
+    if (sel && held.some(h => String(h.cardId) === String(sel.cardId)))
+        return '<span class="badge bg-info text-dark"><i class="fas fa-clock me-1"></i>On hold here</span>';
+    const move = held.length === 1;
+    return `<button class="btn btn-sm ${cls} text-nowrap" onclick="libbyHoldHere('${media}')"><i class="fas ${move ? 'fa-right-left' : 'fa-clock'} me-1"></i>${move ? 'Move hold here' : 'Place hold'}</button>`;
+}
+// Where the hold is, with cancel / resume. Confirms inline: confirm() pop-ups don't
+// reach the user in every app that embeds us.
+function _libbyHeldHtml(media, held) {
+    const dis = _libbyHoldBusy ? ' disabled' : '';
+    return held.map(h => {
+        const cid = esc(String(h.cardId)), tid = esc(String(h.id)), p = _libbyHoldPanel;
+        const asking = p && p.kind === 'cancel' && p.media === media && String(p.cardId) === String(h.cardId);
+        const btns = asking
+            ? `<span class="small me-2">Lose your place in line?</span>
+               <button class="btn btn-sm btn-danger py-0"${dis} onclick="libbyHoldCancel('${media}','${tid}','${cid}')">Cancel hold</button>
+               <button class="btn btn-sm btn-outline-secondary py-0 ms-1"${dis} onclick="libbyHoldPanel(null)">Keep it</button>`
+            : `${h.suspended ? `<button class="btn btn-sm btn-outline-primary py-0 me-1"${dis} onclick="libbyHoldResume('${media}','${tid}','${cid}')">Resume</button>` : ''}
+               <button class="btn btn-sm btn-outline-danger py-0"${dis} onclick="libbyHoldPanel('${media}','cancel','${cid}')">Cancel hold</button>`;
+        return `<div class="mt-1 small libby-held"><i class="fas fa-location-dot me-1 text-info"></i>Your hold is at <strong>${esc(_libbyCardName(h.cardId, h.libraryName))}</strong>
+            <div class="text-muted">${esc(_libbyHoldState(h))}</div><div class="mt-1">${btns}</div></div>`;
+    }).join('');
+}
+// Card full: pick which of that library's holds to give up.
+function _libbySwapHtml(media, sel) {
+    const p = _libbyHoldPanel;
+    if (!p || p.kind !== 'swap' || p.media !== media || !sel) return '';
+    const i = _libbyCardInfo.get(String(sel.cardId));
+    const mine = (_libbyHolds || []).filter(h => String(h.cardId) === String(sel.cardId))
+        .sort((a, b) => _libbyWaitDays(b) - _libbyWaitDays(a));
+    const name = esc(_libbyCardName(sel.cardId, (sel.key || '').toUpperCase()));
+    const used = i && i.holdLimit != null ? ` (${i.holds} of ${i.holdLimit})` : '';
+    const dis = _libbyHoldBusy ? ' disabled' : '';
+    const close = `<button class="btn btn-sm btn-outline-secondary"${dis} onclick="libbyHoldPanel(null)">Never mind</button>`;
+    if (!mine.length) return `<div class="small mt-2 text-danger">${name} won't take another hold${used}. ${close}</div>`;
+    const opts = mine.map(h => `<option value="${esc(String(h.id))}">${h.holdType === 'audiobook' ? '🎧 ' : ''}${esc(h.title)} — ${esc(_libbyHoldState(h))}</option>`).join('');
+    return `<div class="border-top mt-2 pt-2 small"><div class="mb-1"><strong>${name} is full${used}.</strong> Which hold should go?</div>
+        <select id="libbySwapSel" class="form-select form-select-sm mb-2"${dis} onchange="document.getElementById('libbySwapGo').disabled=!this.value"><option value="">Pick a hold to give up…</option>${opts}</select>
+        <button id="libbySwapGo" class="btn btn-sm btn-warning me-1" disabled onclick="libbyHoldHere('${media}',document.getElementById('libbySwapSel').value)"><i class="fas fa-right-left me-1"></i>Swap</button>${close}</div>`;
+}
+function libbyHoldPanel(media, kind, cardId) {
+    _libbyHoldPanel = media ? { media, kind, cardId } : null;
+    libbyRenderAction();
+}
+const _libbyHoldCall = (action, titleId, cardId) => GreatReads.apiCall('/libby/holds/' + action,
+    { method: 'POST', data: { title_id: String(titleId), card_id: String(cardId) }, silent: true });
+// Run one hold change: lock the buttons, then re-read holds + slots so the popup shows
+// what Libby really has, whether or not the change worked.
+async function _libbyHoldRun(media, fn) {
+    if (_libbyHoldBusy) return;
+    _libbyHoldBusy = media;
+    libbyRenderAction();
+    let next = null;
+    try { next = await fn(); }
+    finally {
+        await Promise.all([libbyLoadHolds(), libbyLoadHarvestCards(true)]);
+        _libbyHoldBusy = null;
+        _libbyHoldPanel = next || null;
+        libbyRenderAction();
+        if (typeof shelfStatus !== 'undefined' && shelfStatus === 'holds' && typeof loadLibbyLoansHolds === 'function')
+            loadLibbyLoansHolds('holds');
+    }
+}
+function libbyHoldCancel(media, titleId, cardId) {
+    return _libbyHoldRun(media, async () => {
+        try { await _libbyHoldCall('cancel', titleId, cardId); showToast('Hold cancelled.', 'success'); }
+        catch (e) { showToast(libbyErrMsg(e, 'cancel'), 'danger'); }
+    });
+}
+function libbyHoldResume(media, titleId, cardId) {
+    return _libbyHoldRun(media, async () => {
+        try { await _libbyHoldCall('unsuspend', titleId, cardId); showToast('Hold resumed.', 'success'); }
+        catch (e) { showToast(libbyErrMsg(e, 'resume'), 'danger'); }
+    });
+}
+// Place this format's hold at the selected library. Already held elsewhere → a move:
+// the new hold goes in BEFORE the old one is cancelled, so a failure never costs the
+// old place in line. dropId = a hold on the same card to give up first (card full).
+function libbyHoldHere(media, dropId) {
+    const c = libbyActive, fmt = c && c.formats && c.formats[media];
+    const sel = fmt && _libbyFmtSelected(media, fmt);
+    if (!sel) { showToast('No library card available for a hold.', 'warning'); return; }
+    const card = String(sel.cardId), tid = String(sel.titleId || fmt.titleId);
+    const name = _libbyCardName(card, (sel.key || '').toUpperCase());
+    const held = _libbyHeld(media, fmt);
+    const old = held.length === 1 && String(held[0].cardId) !== card ? held[0] : null;
+    if (!dropId && _libbyCardFull(card)) { libbyHoldPanel(media, 'swap'); return; }
+    const drop = dropId ? (_libbyHolds || []).find(h => String(h.id) === String(dropId) && String(h.cardId) === card) : null;
+    if (dropId && !drop) return;
+    return _libbyHoldRun(media, async () => {
+        if (drop) {
+            try { await _libbyHoldCall('cancel', drop.id, card); }
+            catch (e) { showToast(`Couldn’t give up “${drop.title}”, so nothing changed. ${libbyErrMsg(e, 'cancel')}`, 'danger'); return; }
+        }
+        try { await _libbyHoldCall('place', tid, card); }
+        catch (e) {
+            const why = libbyErrMsg(e, 'hold');
+            if (drop) {
+                let back = true;
+                try { await _libbyHoldCall('place', drop.id, card); } catch (e2) { back = false; }
+                showToast(back ? `The new hold failed, so “${drop.title}” is back on hold, at the end of the line. ${why}`
+                    : `The new hold failed and “${drop.title}” couldn’t be put back. ${why}`, 'danger');
+            } else if (/limit|maximum|too many/i.test(why)) {
+                showToast(`${name} won’t take another hold.`, 'warning');
+                return { media, kind: 'swap' };
+            } else showToast(why, 'danger');
+            return;
+        }
+        const gone = drop ? ` “${drop.title}” was dropped.` : '';
+        if (old) {
+            try { await _libbyHoldCall('cancel', old.id, old.cardId); }
+            catch (e) { showToast(`On hold at ${name}, but the old hold at ${_libbyCardName(old.cardId, old.libraryName)} is still there.${gone}`, 'warning'); return; }
+        }
+        showToast(`${old ? 'Hold moved to' : 'On hold at'} ${name}.${gone}`, 'success');
+    });
 }
 function _libbyFmtSelected(media, fmt) {
     const libs = _libbyFmtLibs(fmt);
@@ -273,6 +435,7 @@ function _libbyFmtSelected(media, fmt) {
 }
 function libbyFmtPick(media, cardId) {
     _libbyFmtSel[media] = cardId;
+    _libbyHoldPanel = null;
     libbyRenderAction();   // Borrow vs Place-hold follows the chosen library
 }
 function libbyFormatsHtml(c) {
@@ -293,6 +456,9 @@ function libbyFormatsHtml(c) {
         }
         const libs = _libbyFmtLibs(fmt);
         const sel = _libbyFmtSelected(s.media, fmt);
+        // #497: the holds list is the truth once loaded; the search flag until then.
+        const held = _libbyHeld(s.media, fmt);
+        const onHold = _libbyHolds ? held.length > 0 : fmt.onHold;
         const card = sel ? String(sel.cardId) : '';
         // #310: the engine collapses editions, so fmt.titleId may be an edition the
         // chosen library doesn't own (Piranesi: PPLD owns 13355896, not 6320985 →
@@ -310,7 +476,7 @@ function libbyFormatsHtml(c) {
         const canBorrow = !!(sel && sel.isAvailable);
         const manual = s.media === 'audiobook' && canBorrow && !libbyCanHarvest(sel.cardId);
         const borrowFn = manual ? 'libbyBorrowAudiobookManual' : s.fn;
-        const harvestBadge = (s.media === 'audiobook' && canBorrow && !(ownThis && fmt.onHold))
+        const harvestBadge = (s.media === 'audiobook' && canBorrow && !(ownThis && onHold))
             ? libbyHarvestBadge(sel.cardId) : '';
         const onHoldBadge = '<span class="badge bg-info text-dark me-1"><i class="fas fa-clock me-1"></i>On hold</span>';
         let action, avail;
@@ -324,34 +490,35 @@ function libbyFormatsHtml(c) {
             // never be mistaken for the normal borrow path.
             const badge = '<span class="badge bg-success"><i class="fas fa-check me-1"></i>In Library</span>';
             let again;
-            if (fmt.onHold) {
+            if (onHold && !_libbyHolds) {
                 again = '<span class="badge bg-info text-dark ms-1"><i class="fas fa-clock me-1"></i>On hold</span>';
             } else if (sel && sel.isAvailable) {
                 again = `<button class="btn btn-sm btn-outline-secondary ms-1" title="Borrow again to replace your copy"
                     onclick="${borrowFn}('${tid}','${card}',this)"><i class="fas fa-rotate me-1"></i>Borrow again${manual ? ' (manual)' : ''}</button>`;
             } else {
-                again = `<button class="btn btn-sm btn-outline-secondary ms-1" title="Place a hold to replace your copy"
-                    onclick="libbyPlaceHoldFmt('${tid}','${card}',this)"><i class="fas fa-clock me-1"></i>Place hold</button>`;
+                again = ' ' + _libbyHoldAction(s.media, held, sel, 'btn-outline-secondary');
             }
             action = badge + again;
             avail = '<span class="text-success small">In your library</span>';
-        } else if (fmt.onHold && !canBorrow) {
+        } else if (onHold && !canBorrow && !_libbyHolds) {
             action = onHoldBadge;
             avail = '<span class="text-info small">On hold</span>';
         } else if (canBorrow) {
-            const held = fmt.onHold ? onHoldBadge : '';
+            const heldBadge = onHold ? onHoldBadge : '';
             if (manual) {
-                action = held + `<button class="btn btn-sm btn-outline-primary" title="This library can't be downloaded automatically — borrow and fetch it with the external tool; the loan stays checked out for you to return"
+                action = heldBadge + `<button class="btn btn-sm btn-outline-primary" title="This library can't be downloaded automatically — borrow and fetch it with the external tool; the loan stays checked out for you to return"
                     onclick="${borrowFn}('${tid}','${card}',this)"><i class="fas fa-hand me-1"></i>Borrow (manual)</button>`;
                 avail = '<span class="text-warning small fw-semibold">Available · manual download</span>';
             } else {
-                action = held + `<button class="btn btn-sm btn-primary" onclick="${s.fn}('${tid}','${card}',this)"><i class="fas fa-cloud-arrow-down me-1"></i>Borrow &amp; Download</button>`;
+                action = heldBadge + `<button class="btn btn-sm btn-primary" onclick="${s.fn}('${tid}','${card}',this)"><i class="fas fa-cloud-arrow-down me-1"></i>Borrow &amp; Download</button>`;
                 avail = '<span class="text-success small fw-semibold">Available now</span>';
             }
-            if (fmt.onHold) avail = '<span class="text-success small fw-semibold">On hold · available now here</span>';
+            if (onHold) avail = '<span class="text-success small fw-semibold">On hold · available now here</span>';
         } else {
-            action = `<button class="btn btn-sm btn-outline-warning" onclick="libbyPlaceHoldFmt('${tid}','${card}',this)"><i class="fas fa-clock me-1"></i>Place hold</button>`;
-            avail = `<span class="text-warning small">${esc(libbyWaitText(sel ? sel.estimatedWaitDays : fmt.estimatedWaitDays))}</span>`;
+            action = _libbyHoldAction(s.media, held, sel, 'btn-outline-warning');
+            // Held here: your own place in line (below) counts, not a newcomer's wait.
+            avail = held.some(h => String(h.cardId) === card) ? '<span class="text-info small">On hold</span>'
+                : `<span class="text-warning small">${esc(libbyWaitText(sel ? sel.estimatedWaitDays : fmt.estimatedWaitDays))}</span>`;
         }
         // Library chooser (#214): always show WHERE this borrow/hold goes — a
         // select when there's a choice, plain text when there's exactly one.
@@ -359,12 +526,17 @@ function libbyFormatsHtml(c) {
         // Owned rows now DO get the chooser (#292) — a re-borrow still has to say
         // which library it comes from. Only an on-hold row has nothing to choose.
         let fromHtml = '';
-        if (ownThis && fmt.onHold) {
+        if (ownThis && onHold && !_libbyHolds) {
             fromHtml = '';
         } else if (libs.length > 1) {
+            // #497: sorted, so the first live library is the shortest wait when none has it in.
+            const best = !libs[0].isAvailable && !libbyCardDead(libs[0].cardId) && libs[0].estimatedWaitDays != null ? libs[0] : null;
+            const tags = l => (l === best ? ' · shortest' : '')
+                + (held.some(h => String(h.cardId) === String(l.cardId)) ? ' · your hold' : '')
+                + (!l.isAvailable && _libbyCardFull(l.cardId) ? ' · holds full' : '');
             const opts = libs.map(l =>
-                `<option value="${esc(String(l.cardId))}"${String(l.cardId) === card ? ' selected' : ''}>${esc((l.key || '').toUpperCase())} — ${libbyCardDead(l.cardId) ? '⚠ ' + libbyDeadLabel(libbyCardDead(l.cardId)) : (l.isAvailable ? 'available now' : esc(libbyWaitText(l.estimatedWaitDays)))}</option>`).join('');
-            fromHtml = `<div class="small text-muted mt-1">from <select class="form-select form-select-sm d-inline-block w-auto py-0" style="font-size:.75rem;"
+                `<option value="${esc(String(l.cardId))}"${String(l.cardId) === card ? ' selected' : ''}>${esc((l.key || '').toUpperCase())} — ${libbyCardDead(l.cardId) ? '⚠ ' + libbyDeadLabel(libbyCardDead(l.cardId)) : (l.isAvailable ? 'available now' : esc(libbyWaitText(l.estimatedWaitDays)))}${tags(l)}</option>`).join('');
+            fromHtml = `<div class="small text-muted mt-1">from <select class="form-select form-select-sm d-inline-block w-auto py-0" style="font-size:.75rem;max-width:calc(100% - 3rem);"${_libbyHoldBusy ? ' disabled' : ''}
                 onchange="libbyFmtPick('${s.media}', this.value)">${opts}</select></div>`;
         } else if (sel) {
             fromHtml = `<div class="small text-muted mt-1">from ${esc((sel.key || '').toUpperCase())}</div>`;
@@ -374,29 +546,17 @@ function libbyFormatsHtml(c) {
               `This library isn't set up for automatic audiobook download — borrowing here keeps the ` +
               `loan checked out for you to fetch externally and return manually.</div>`
             : '';
-        const dead = sel && !(ownThis && fmt.onHold) ? libbyCardDead(sel.cardId) : null;
+        const dead = sel ? libbyCardDead(sel.cardId) : null;
         const deadNote = dead
             ? `<div class="small text-danger mt-1"><i class="fas fa-id-card me-1"></i>` +
               `Libby refused this ${esc((sel.key || '').toUpperCase())} card (${libbyDeadLabel(dead)}${dead.message ? ': ' + esc(dead.message) : ''}). ` +
               `Pick another library, or update the card under Libraries &amp; cards.</div>`
             : '';
         rows.push(`<div class="border rounded px-2 py-1 mb-1">
-            <div class="d-flex align-items-center justify-content-between"><span>${label}${harvestBadge} · ${avail}</span>${action}</div>${fromHtml}${deadNote}${manualNote}</div>`);
+            <div class="d-flex align-items-center justify-content-between"><span>${label}${harvestBadge} · ${avail}</span>${action}</div>${_libbyHeldHtml(s.media, held)}${fromHtml}${_libbySwapHtml(s.media, sel)}${deadNote}${manualNote}</div>`);
     }
     return rows.length ? rows.join('') : '<div class="small text-muted">Not found on Libby.</div>';
 }
-// Place a hold on a specific format (thin wrapper over the existing hold flow).
-async function libbyPlaceHoldFmt(titleId, cardId, btn) {
-    if (!cardId) { showToast('No library card available for a hold.', 'warning'); return; }
-    const orig = btn ? btn.innerHTML : '';
-    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>…'; }
-    try {
-        await GreatReads.apiCall('/libby/holds/place', { method: 'POST', data: { title_id: titleId, card_id: cardId }, silent: true });
-        showToast('Hold placed.', 'success');
-        if (btn) btn.innerHTML = '<i class="fas fa-check me-1"></i>On hold';
-    } catch (e) { showToast(libbyErrMsg(e, 'hold'), 'danger'); if (btn) { btn.disabled = false; btn.innerHTML = orig; } }
-}
-
 function libbyRenderAction() {
     const c = libbyActive; if (!c) return;
     const box = document.getElementById('libbyAction'); if (!box) return;
@@ -437,6 +597,7 @@ function libbyRenderAction() {
 async function openLibbyDetails(c) {
     libbyActive = c;
     _libbyFmtSel = {};   // #214: library picks are per-popup
+    _libbyHoldPanel = null;
     // Resolve real GreatReads ownership BEFORE rendering so the "In library" state is
     // correct on first paint (no flicker / false positive from a pending match).
     if (c.grOwned == null) { try { await annotateLibbyOwnership([c]); } catch (e) { c.grOwned = false; } }
@@ -465,7 +626,11 @@ async function openLibbyDetails(c) {
     GreatReads.openBookActions(book, {
         title: c.title, actionsHtml,
         editBook: false, sessions: false, highlights: false,
-        onShow: () => { libbyRenderAction(); libbyLoadRich(c); libbyLoadSeries(c); },
+        onShow: () => {
+            libbyRenderAction();
+            // #497: where the holds are + current hold slots, filled in when they arrive.
+            if (!_libbyHoldBusy) Promise.all([libbyLoadHolds(), libbyLoadHarvestCards(true)]).then(() => { if (libbyActive === c) libbyRenderAction(); });
+            libbyLoadRich(c); libbyLoadSeries(c); },
     });
 }
 
