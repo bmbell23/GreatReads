@@ -1217,6 +1217,15 @@ def _save_progress(data):
     except Exception as e:
         print(f"⚠️  Progress JSON backup write failed: {e}")
 
+def _paper_percent(book_key, record):
+    """The paper copy's percentage at a saved ebook/audiobook spot, through the book's
+    page map (#502). None when it has no map or the spot can't be placed in the text."""
+    from .services import paper_map
+    bid = _gr_book_id_for(book_key)
+    curve = paper_map.curve_for(bid) if bid is not None else None
+    tf = paper_map.text_position(bid, record) if curve else None
+    return paper_map.page_at(curve, tf) / curve[-1][1] * 100 if tf is not None else None
+
 def _gr_set_current_percent(book_key, record):
     """Write a book's reading % straight into GreatReads (read.current_percent) for
     the matching in-progress reading, resolved precisely via external_imports — no
@@ -1270,7 +1279,10 @@ def _gr_set_current_percent(book_key, record):
                           else 'ebook')
             sf = record.get('storyFrac')
             writer_fmt = 'audiobook' if media == 'Audio' else 'ebook'
-            if sf is not None and target_fmt != writer_fmt:
+            page_pct = _paper_percent(book_key, record) if target_fmt == 'physical' else None
+            if page_pct is not None:
+                pct = round(page_pct, 2)
+            elif sf is not None and target_fmt != writer_fmt:
                 nf = _story_to_native(sf, _gr_bounds_for(book_key), target_fmt,
                                       _load_align_map(book_key))
                 pct = round((nf if nf is not None else frac) * 100, 1)
@@ -3605,7 +3617,11 @@ def get_progress(book_id, request: Request):
     if as_fmt in ('ebook', 'audiobook', 'physical') and sf is not None \
             and item.get('storyFmt') and as_fmt != item.get('storyFmt'):
         bounds = _gr_bounds_for(book_id)
-        tnf = _story_to_native(sf, bounds, as_fmt, _load_align_map(book_id))
+        amap = _load_align_map(book_id)
+        if as_fmt == 'audiobook' and item.get('storyFmt') == 'physical' and item.get('textFrac') is not None:
+            from .services import paper_map
+            amap = paper_map.audio_points(_gr_book_id_for(book_id)) or amap     # text axis (#502)
+        tnf = _story_to_native(sf, bounds, as_fmt, amap)
         if tnf is not None:
             item = dict(item)
             if as_fmt == 'ebook':

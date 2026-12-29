@@ -1995,6 +1995,7 @@ function grUpdatePhysicalProgress(addMinutes, session) {
     document.getElementById('upTitle').textContent = timed ? 'Finish sitting' : 'Read on paper';
     document.getElementById('upStartBtn').classList.toggle('d-none', timed);
     document.getElementById('upManualHead').classList.toggle('d-none', timed);
+    document.getElementById('upMapBtn').classList.toggle('d-none', timed || !totalPages);
     document.getElementById('upStartPageWrap').classList.toggle('d-none', !timed);
     document.getElementById('upPageLabel').textContent = timed ? 'Finished on page' : "Page you're on now";
     const startPage = timed ? Math.round(session.startPct / 100 * totalPages) : 0;
@@ -2178,11 +2179,10 @@ async function grStartReadingSession() {
     // last page is already confirmed. Otherwise (another format moved the position, this
     // is the first sitting, or the server can't say) ask, with our best guess filled in.
     const local = { ask: true, page: reading.current_progress_page || 0 };
-    const at = (reading.gr_local_at || grIsOffline()) ? local
-        : await Promise.race([
-            apiCall(`/readings/${reading.id}/paper-start`, { silent: true }).catch(() => local),
-            new Promise(done => setTimeout(() => done(local), 2500)),
-        ]) || local;
+    const askServer = () => grWithin(2500, apiCall(`/readings/${reading.id}/paper-start`, { silent: true }), local);
+    let at = (reading.gr_local_at || grIsOffline()) ? local : await askServer();
+    // #502: first time on paper with an ebook around, line the two up by a few chapters.
+    if (at.setup && await grPaperMap(reading)) at = await askServer();
     if (!at.ask) { _sessBegin(reading, at.percent); return; }
 
     const total = reading.book.page_count;
@@ -2202,6 +2202,111 @@ async function grStartReadingSession() {
     };
     modalEl.addEventListener('shown.bs.modal', () => pageEl.select(), { once: true });
     modal.show();
+}
+
+// `promise`, or `fallback` if it fails or takes longer than `ms`.
+function grWithin(ms, promise, fallback) {
+    return Promise.race([promise.catch(() => fallback), new Promise(done => setTimeout(() => done(fallback), ms))])
+        .then(v => v || fallback);
+}
+
+// Ask which page a few chapters start on (#502). Resolves true when pages were saved.
+async function grPaperMap(reading, byHand) {
+    const none = { available: false };
+    if (byHand) showToast('Reading the chapter list\u2026', 'info');
+    const map = grIsOffline() ? none : await grWithin(10000, apiCall(`/readings/${reading.id}/paper-map`, { silent: true }), none);
+    if (!map.available) {
+        if (byHand) showToast("Can't match this one: no ebook chapters found, or the server is unreachable", 'warning');
+        return false;
+    }
+    const full = c => (c.part ? `${c.part}, ` : '') + c.title;
+    const count = {}, seen = {};
+    map.chapters.forEach(c => { count[full(c)] = (count[full(c)] || 0) + 1; });
+    // Same-named chapters (a book that restarts at Chapter 1) get "2 of 5".
+    const names = map.chapters.map(c => {
+        const n = full(c);
+        seen[n] = (seen[n] || 0) + 1;
+        return c.title + (count[n] > 1 ? ` (${seen[n]} of ${count[n]})` : '') + (c.part ? ` \u00b7 ${c.part}` : '');
+    });
+    const rows = document.getElementById('pmRows');
+    rows.replaceChildren();
+    const start = map.saved.length ? map.saved.map(s => ({ ...s })) : map.picks.map(i => ({ i }));
+    map.picks.forEach(i => { if (start.length < 3 && !start.some(s => s.i === i)) start.push({ i }); });
+    start.sort((a, b) => a.i - b.i);
+    const inputs = start.map(({ i, page }) => {
+        const row = document.createElement('div');
+        row.className = 'mb-3';
+        const sel = document.createElement('select');
+        sel.className = 'form-select';
+        sel.setAttribute('aria-label', 'Chapter');
+        let group = null, part = '';
+        map.chapters.forEach((c, k) => {
+            if (c.part !== part) {
+                part = c.part;
+                group = part ? sel.appendChild(Object.assign(document.createElement('optgroup'), { label: part })) : null;
+            }
+            (group || sel).appendChild(new Option(names[k], k, false, k === i));
+        });
+        const hint = document.createElement('div');
+        hint.className = 'form-text mt-0 mb-1';
+        const num = Object.assign(document.createElement('input'), { type: 'number', className: 'form-control', min: 1, max: map.total - 1, inputMode: 'numeric' });
+        num.setAttribute('aria-label', 'Starts on page');
+        const describe = () => {
+            const c = map.chapters[sel.value];
+            hint.textContent = (c.opens ? `Opens: \u201c${c.opens}\u2026\u201d` : '');
+            num.placeholder = `Page, probably near ${c.guess}`;
+        };
+        sel.onchange = () => { num.value = ''; describe(); };
+        describe();
+        if (page) num.value = page;
+        row.append(sel, hint, num);
+        rows.appendChild(row);
+        return { sel, num };
+    });
+    document.getElementById('pmBookTitle').textContent = reading.book.title || 'this book';
+    const modalEl = document.getElementById('paperMapModal');
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    return new Promise(resolve => {
+        let done = false;
+        document.getElementById('pmSkip').classList.toggle('d-none', !!byHand);
+        document.getElementById('pmSkip').onclick = () => {
+            apiCall(`/readings/${reading.id}/paper-map`, { method: 'PUT', data: { skip: true }, silent: true }).catch(() => {});
+            modal.hide();
+        };
+        document.getElementById('pmForm').onsubmit = async (e) => {
+            e.preventDefault();
+            const chapters = [];
+            for (const { sel, num } of inputs) {
+                if (num.value === '') continue;
+                const p = grReadPage(num, map.total - 1), c = map.chapters[sel.value];
+                if (p === null) return;
+                // The usual slip in a book with parts: right chapter number, wrong part.
+                if (Math.abs(p - c.guess) > Math.max(15, map.total * 0.08)
+                    && !confirm(`${full(c)} should be near page ${c.guess}, not ${p}. Is that the right chapter and page?`)) return;
+                chapters.push({ i: Number(sel.value), page: p });
+            }
+            if (!chapters.length && !map.saved.length) { showToast('Enter at least one page, or skip', 'warning'); return; }
+            try {
+                await apiCall(`/readings/${reading.id}/paper-map`, { method: 'PUT', data: { chapters }, silent: true });
+            } catch (err) {
+                showToast(err.response?.data?.detail || 'Could not save the pages', 'danger');
+                return;
+            }
+            done = true;
+            showToast('Pages matched', 'success');
+            modal.hide();
+        };
+        modalEl.addEventListener('hidden.bs.modal', () => resolve(done), { once: true });
+        modal.show();
+    });
+}
+
+function grEditPaperMap() {
+    const reading = grActivePhysicalReading;
+    if (!reading) return;
+    const pm = bootstrap.Modal.getInstance(document.getElementById('physProgressModal'));
+    if (pm) pm.hide();
+    grPaperMap(reading, true);
 }
 
 // The page typed into `el`, or null (after telling the user) when it isn't in the book.
@@ -2564,6 +2669,7 @@ window.GreatReads = {
     recreditSessions: grRecreditSessions,
     updatePhysicalProgress: grUpdatePhysicalProgress,
     startReadingSession: grStartReadingSession,
+    editPaperMap: grEditPaperMap,
     formatDateSmart,
     readingExtraInfoHtml,
     saveReadingChanges,

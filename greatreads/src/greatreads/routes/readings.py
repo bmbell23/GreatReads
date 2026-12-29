@@ -331,6 +331,20 @@ def _position_set_on_paper(db: Session, book_id: int) -> bool:
         return False
 
 
+def _learn_start_page(db: Session, key: str, book: Book, start_percent: float) -> None:
+    """Teach the page map that `start_percent` on paper is where the ebook/audiobook was
+    left. Does nothing when paper was the last thing saved."""
+    from sqlalchemy import text as _sql
+    from ..services import paper_map
+    row = db.execute(_sql("SELECT data FROM ereader_progress WHERE book_key=:k"), {"k": key}).fetchone()
+    last = json.loads(row[0]) if row else {}
+    if last.get("mediaType") == "physical":
+        return
+    tf = paper_map.text_position(book.id, last)
+    if tf is not None:
+        paper_map.learn(book.id, tf, round(start_percent / 100 * book.page_count))
+
+
 @router.put("/{reading_id}/progress")
 async def update_reading_progress(
     reading_id: int,
@@ -530,6 +544,14 @@ async def update_reading_progress(
         abs_id = next((e[1] for e in ext if e[0] == 'audiobookshelf'), None)
         key = str(cal) if cal else (('abs:' + str(abs_id)) if abs_id else None)
         if key:
+            from ..services import paper_map
+            curve = None
+            if is_phys_sitting:
+                # A confirmed start page right after an ebook/audiobook session is the same
+                # spot in both, so it teaches the page map (#502).
+                if start_confirmed and session_id and start_percent is not None and db_reading.book.page_count:
+                    _learn_start_page(db, key, db_reading.book, start_percent)
+                curve = paper_map.curve_for(db_reading.book_id)
             media_l = (db_reading.media or '').lower()
             # A physical sitting counts paper pages even when the reading's media is
             # Ebook/Audio (#475).
@@ -553,8 +575,13 @@ async def update_reading_progress(
                 if bk.content_end_seconds is not None:   e_anchor = bk.content_end_seconds / bk.audio_duration_seconds
             story_frac = (frac - s_anchor) / (e_anchor - s_anchor) if e_anchor > s_anchor else frac
             story_frac = max(0.0, min(1.0, story_frac))
-            rec = _j.dumps({'progress': frac, 'updated': now_ms, 'mediaType': mt,
-                            'storyFrac': story_frac, 'storyFmt': mt, 'source': 'greatreads'})
+            rec = {'progress': frac, 'updated': now_ms, 'mediaType': mt,
+                   'storyFrac': story_frac, 'storyFmt': mt, 'source': 'greatreads'}
+            if curve:       # the exact spot in the text, for the ebook and audiobook (#502)
+                from ..ereader_api import _gr_bounds_for, _native_to_story
+                rec['textFrac'] = paper_map.text_at(curve, frac * curve[-1][1])
+                rec['storyFrac'] = _native_to_story(rec['textFrac'], _gr_bounds_for(key), 'ebook')
+            rec = _j.dumps(rec)
             db.execute(_sql(
                 "CREATE TABLE IF NOT EXISTS ereader_progress ("
                 " book_key TEXT PRIMARY KEY, data TEXT NOT NULL, progress REAL, updated INTEGER)"))
@@ -595,9 +622,76 @@ async def get_paper_start(reading_id: int, db: Session = Depends(get_db)):
             {"bk": f"phys:{reading_id}"}).scalar()
     except Exception:       # the table is only created by the first logged reading
         been_on_paper = None
-    return {"ask": not (been_on_paper and _position_set_on_paper(db, reading.book_id)),
-            "percent": reading.current_progress_percent or 0,
-            "page": reading.current_progress_page or 0}
+    from ..services import paper_map
+    ask = not (been_on_paper and _position_set_on_paper(db, reading.book_id))
+    page = reading.current_progress_page or 0
+    if ask:
+        # Work the guess out now: chapter pages may have been added since the last save.
+        page = _guess_page(db, reading.book_id) or page
+    return {"ask": ask, "percent": reading.current_progress_percent or 0, "page": page,
+            "setup": paper_map.wants_setup(reading.book_id)}
+
+
+def _guess_page(db: Session, book_id: int) -> Optional[int]:
+    """The paper page where the ebook or audiobook was left, from the page map (#502)."""
+    from sqlalchemy import text as _sql
+    from ..services import paper_map
+    curve = paper_map.curve_for(book_id)
+    if not curve:
+        return None
+    rows = db.execute(_sql(
+        "SELECT p.data FROM ereader_progress p JOIN external_imports e ON p.book_key = "
+        "CASE e.source WHEN 'calibre' THEN e.external_id ELSE 'abs:' || e.external_id END "
+        "WHERE e.book_id=:b AND e.source IN ('calibre','audiobookshelf') "
+        "ORDER BY p.updated DESC LIMIT 1"), {"b": book_id}).fetchone()
+    tf = paper_map.text_position(book_id, json.loads(rows[0])) if rows else None
+    return round(paper_map.page_at(curve, tf)) if tf is not None else None
+
+
+class PaperChapter(BaseModel):
+    i: int
+    page: int
+
+
+class PaperMapUpdate(BaseModel):
+    chapters: List[PaperChapter] = []
+    skip: bool = False
+
+
+def _paper_book_id(db: Session, reading_id: int) -> int:
+    reading = db.query(Reading).filter(Reading.id == reading_id).first()
+    if not reading:
+        raise HTTPException(status_code=404, detail="Reading not found")
+    return reading.book_id
+
+
+# Plain `def`: reading the EPUB takes a second or two and must not hold up other requests.
+@router.get("/{reading_id}/paper-map")
+def get_paper_map(reading_id: int, db: Session = Depends(get_db)):
+    """The book's chapters, with the three to ask start pages for (#502)."""
+    from ..services import paper_map
+    try:
+        return paper_map.setup(_paper_book_id(db, reading_id))
+    except HTTPException:
+        raise
+    except Exception as e:      # Calibre down, or an EPUB we can't read: never block reading
+        print(f"paper map setup failed for reading {reading_id}: {e}")
+        return {"available": False}
+
+
+@router.put("/{reading_id}/paper-map")
+def put_paper_map(reading_id: int, body: PaperMapUpdate, db: Session = Depends(get_db)):
+    """Save chapter start pages, or remember that the reader skipped them."""
+    from ..services import paper_map
+    bid = _paper_book_id(db, reading_id)
+    if body.skip:
+        paper_map.skip(bid)
+        return {"ok": True}
+    try:
+        paper_map.save_chapters(bid, [c.model_dump() for c in body.chapters])
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {"ok": True}
 
 
 @router.get("/{reading_id}/today-minutes")

@@ -33,9 +33,9 @@ def test_asks_only_when_the_page_is_a_guess(client, db, reading):
         return client.get(f"/api/readings/{reading.id}/paper-start").json()
     assert ask()["ask"] is True                              # never read on paper
     save(client, reading, 57.8)
-    assert ask() == {"ask": False, "percent": 57.8, "page": 289}
+    assert ask() == {"ask": False, "percent": 57.8, "page": 289, "setup": False}
     ebook_moves_to(db, reading, 60)
-    assert ask() == {"ask": True, "percent": 60, "page": 300}
+    assert ask() == {"ask": True, "percent": 60, "page": 300, "setup": False}
 
 
 @pytest.mark.parametrize("pages", [371, 408, 625, 1201])

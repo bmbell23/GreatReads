@@ -3245,6 +3245,17 @@
             return i < 0 ? null : Math.min(1, (map.starts[i] + fine.offset) / map.total);
         }
 
+        // The paragraph holding the spot `frac` of the way through the text, or null (#502).
+        function _anchorForTextFrac(frac) {
+            const content = document.getElementById('epub-content');
+            _textMap = null;    // never measure against a half-loaded book
+            const map = content && typeof frac === 'number' ? _getTextMap(content) : null;
+            if (!map) return null;
+            let i = map.starts.findIndex(s => s > frac * map.total);
+            if (i < 0) i = map.starts.length;
+            return i > 0 ? Number(map.els[i - 1].dataset.anchor) : null;
+        }
+
         // Best available "line at the top of the page", for anything about to reflow. In
         // Pages, the line recorded when the page was rendered: after a resize the layout no
         // longer matches columnStride, so measuring now could answer for the wrong page.
@@ -3873,6 +3884,7 @@
                 const saved = loadReadingState();
                 if (saved) {
                     if (typeof saved.anchor === 'number') anchorIdx = saved.anchor;
+                    else anchorIdx = _anchorForTextFrac(saved.textFrac);
                     // Exact line, written by scroll mode only.
                     if (saved.fine && typeof saved.fine.anchor === 'number') fineAnchor = saved.fine;
                     if (typeof saved.page === 'number')   directPage = saved.page;
@@ -5187,12 +5199,13 @@
                 const raw = localStorage.getItem(STATE_KEY);
                 if (!raw) return;
                 const st = JSON.parse(raw) || {};
-                // A paper sitting has only a percentage, no paragraph to seek to (#475).
-                const byAnchor = typeof st.anchor === 'number';
-                const p = byAnchor ? findPageForAnchor(st.anchor)
+                // A paper sitting without a page map has only a percentage (#475).
+                const anchor = typeof st.anchor === 'number' ? st.anchor : _anchorForTextFrac(st.textFrac);
+                const byAnchor = anchor != null;
+                const p = byAnchor ? findPageForAnchor(anchor)
                     : typeof st.progress === 'number' ? Math.round(st.progress * totalPages) : null;
                 if (p == null || p === currentEpubPage) return;
-                jumpToPage(p, byAnchor ? st.anchor : null);
+                jumpToPage(p, anchor);
                 console.log('☁️  Applied newer server position after paint → page', currentEpubPage + 1);
             } catch (_) {}
         }
@@ -5263,6 +5276,9 @@
                         total:    isAudio ? null : remote.total,
                         progress: remote.progress,
                         anchor:   isAudio ? audioAnchor : remote.anchor,
+                        // From a paper sitting with a page map: how much text lies before the
+                        // spot (#502). Turned into a paragraph once the book is laid out.
+                        textFrac: fromPaper ? remote.textFrac : undefined,
                         fontSize: isAudio ? undefined : remote.fontSize,
                         ts:       remote.updated
                     }));

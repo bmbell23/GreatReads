@@ -412,7 +412,8 @@
                     <input type="hidden" id="upReadingId">
                     <div class="small text-muted mb-2" id="upBookTitle"></div>
                     <button type="button" class="btn btn-success w-100" id="upStartBtn" onclick="GreatReads.startReadingSession()"><i class="fas fa-play me-1"></i>Start Reading</button>
-                    <div class="small text-muted border-top mt-3 pt-3 mb-2" id="upManualHead">Or log pages you've already read</div>
+                    <button type="button" class="btn btn-link btn-sm w-100 mt-1" id="upMapBtn" onclick="GreatReads.editPaperMap()">Match pages to the ebook</button>
+                    <div class="small text-muted border-top mt-2 pt-3 mb-2" id="upManualHead">Or log pages you've already read</div>
                     <div class="mb-3" id="upStartPageWrap">
                         <label class="form-label small mb-1" for="upStartPage">Started on page</label>
                         <input type="number" class="form-control" id="upStartPage" min="0" step="1" inputmode="numeric">
@@ -447,6 +448,26 @@
         </div>
     </div>
 
+
+    <!-- Chapter start pages, to line the paper copy up with the ebook (#502) -->
+    <div class="modal fade" id="paperMapModal" tabindex="-1" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <form class="modal-content" id="pmForm">
+                <div class="modal-header">
+                    <h5 class="modal-title">Match pages to the ebook</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-muted mb-3">What page does each chapter start on in your copy of <span id="pmBookTitle"></span>? Pick a different chapter if that's easier. One is enough, three is best.</div>
+                    <div id="pmRows"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" id="pmSkip">Skip</button>
+                    <button type="submit" class="btn btn-success">Save</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <!-- Start page check before a paper sitting (#501) -->
     <div class="modal fade" id="physStartModal" tabindex="-1">
