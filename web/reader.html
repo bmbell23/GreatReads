@@ -808,7 +808,7 @@
             top: 0;
             right: 0;
             width: 40px;
-            height: 88px;
+            height: 56px;   /* stops above the text, which starts at 60px (#495) */
             z-index: 9600;  /* above page content, below all overlays (10000+) — was 99998, stole taps from the settings ✕ (#115) */
             cursor: pointer;
             display: flex;
@@ -823,7 +823,7 @@
         }
         #bookmark-corner .bm-svg {
             width: 18px;
-            height: 88px;
+            height: 56px;
             fill: transparent;
             stroke: transparent;
             stroke-width: 1;
@@ -1438,18 +1438,18 @@
         <span id="build-stamp"></span>
     </div>
 
-    <!-- Top-right bookmark indicator / tap target. Sits in the right margin
-         (right: 0) beyond the 44 px content inset, so it never overlaps text.
+    <!-- Top-right bookmark indicator / tap target. Ends level with the top buttons,
+         above the first line, so it never covers text at any side margin (#495).
          Two narrow ribbon SVGs: left = auto-bookmark (gradient), right = manual (red).
          Each is independently visible via .auto-bookmarked / .bookmarked classes. -->
     <div id="bookmark-corner" title="Bookmark this page" onclick="toggleBookmarkCurrentPage()">
         <!-- Manual bookmark ribbon (solid red) — left slot -->
-        <svg class="bm-svg bm-manual" viewBox="0 0 18 88"
+        <svg class="bm-svg bm-manual" viewBox="0 0 18 56"
              xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <path d="M1 0 L17 0 L17 80 L9 71 L1 80 Z"/>
+            <path d="M1 0 L17 0 L17 51 L9 42 L1 51 Z"/>
         </svg>
         <!-- Auto-bookmark ribbon (GreatReads gradient) — right slot -->
-        <svg class="bm-svg bm-auto" viewBox="0 0 18 88"
+        <svg class="bm-svg bm-auto" viewBox="0 0 18 56"
              xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
             <defs>
                 <linearGradient id="bm-grad" x1="0" y1="0" x2="0" y2="1">
@@ -1458,7 +1458,7 @@
                     <stop offset="100%" stop-color="#C940B0"/>
                 </linearGradient>
             </defs>
-            <path d="M1 0 L17 0 L17 80 L9 71 L1 80 Z"/>
+            <path d="M1 0 L17 0 L17 51 L9 42 L1 51 Z"/>
         </svg>
     </div>
 
