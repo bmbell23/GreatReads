@@ -1,5 +1,6 @@
 """Reading session management API routes."""
 
+import json
 from datetime import date, datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -316,6 +317,20 @@ async def update_reading(reading_id: int, reading: ReadingUpdate, db: Session = 
     return db_reading.to_dict()
 
 
+def _position_set_on_paper(db: Session, book_id: int) -> bool:
+    """True unless the book's shared position was last saved by the ebook or audiobook."""
+    from sqlalchemy import text as _sql
+    row = db.execute(_sql(
+        "SELECT p.data FROM ereader_progress p JOIN external_imports e ON p.book_key = "
+        "CASE e.source WHEN 'calibre' THEN e.external_id ELSE 'abs:' || e.external_id END "
+        "WHERE e.book_id=:b AND e.source IN ('calibre','audiobookshelf') "
+        "ORDER BY p.updated DESC LIMIT 1"), {"b": book_id}).fetchone()
+    try:
+        return row is None or json.loads(row[0]).get("mediaType") == "physical"
+    except (ValueError, AttributeError):
+        return False
+
+
 @router.put("/{reading_id}/progress")
 async def update_reading_progress(
     reading_id: int,
@@ -404,18 +419,15 @@ async def update_reading_progress(
     db_reading.current_percent_manual_override = True
     db_reading.date_progress_set = datetime.now()
 
-    # Physical books log no reading time, so derive their daily "words read" from
-    # the page/percent delta and record it to reading_activity so they appear on
-    # the stats words/day chart + goal calendar (#39). A day's physical words =
-    # (today's end position − previous logged days' total) × word_count: we
-    # overwrite today's row so multiple updates/day collapse to the latest, and
-    # words land only on days the user actually logs. (key per-reading to keep
-    # rereads / the ebook edition's own activity separate.)
+    # Physical books log no reading time, so derive their daily "words read" from the
+    # position advance and record it to reading_activity so they appear on the stats
+    # words/day chart + goal calendar (#39). Keyed per reading, so rereads and the
+    # ebook edition's own activity stay separate.
     media_lower = (db_reading.media or "").lower()
     is_pure_physical = media_lower in ("physical", "hardcover", "paperback")
     # A physical SITTING can also be logged against a book that's in progress in
     # another format — the physical popup sends physical=true (#41/#183). Credit it
-    # either way; only the day's-words math differs (see the branches below).
+    # either way.
     is_phys_sitting = is_pure_physical or bool(physical)
     if is_phys_sitting and db_reading.book and db_reading.book.word_count:
         from sqlalchemy import text as _sql
@@ -440,48 +452,21 @@ async def update_reading_progress(
         # Minutes only overwrite when the caller carries a value: a page-only save
         # (minutes_read=None) must NOT clobber today's logged minutes to 0. When given,
         # minutes_read is the *today total* the UI carries (via /today-minutes). (#39/#40/#44)
-        if is_pure_physical:
-            # Pure physical reading: current_percent IS the physical position, so the
-            # day's words = position total − prior days (multiple edits/day collapse to
-            # the latest). Words OVERWRITE today's row.
-            target_total = (current_percent / 100.0) * word_count
-            logged_before = db.execute(_sql(
-                "SELECT COALESCE(SUM(words),0) FROM reading_activity "
-                "WHERE book_key=:bk AND format='Physical' AND activity_date < :d"),
-                {"bk": book_key, "d": today_str}).scalar() or 0
-            today_words = max(0, round(target_total - logged_before))
-            if minutes_read is None:
-                db.execute(_sql(
-                    "INSERT INTO reading_activity(activity_date,book_key,format,minutes,words,wpm_mpw_sum,wpm_n) "
-                    "VALUES(:d,:bk,'Physical',0,:w,0,0) "
-                    "ON CONFLICT(activity_date,book_key,format) DO UPDATE SET words=excluded.words"),
-                    {"d": today_str, "bk": book_key, "w": today_words})
-            else:
-                db.execute(_sql(
-                    "INSERT INTO reading_activity(activity_date,book_key,format,minutes,words,wpm_mpw_sum,wpm_n) "
-                    "VALUES(:d,:bk,'Physical',:mins,:w,0,0) "
-                    "ON CONFLICT(activity_date,book_key,format) DO UPDATE SET "
-                    "words=excluded.words, minutes=excluded.minutes"),
-                    {"d": today_str, "bk": book_key, "w": today_words, "mins": max(0.0, float(minutes_read))})
-        else:
-            # Cross-format physical sitting (#183): current_percent tracks the shared
-            # audio/ebook position, not physical-from-0, so crediting the cumulative
-            # total would count the whole book. Credit only the advance since the last
-            # saved position (self-deduping — a repeat save adds 0), ADDED to today's row.
-            add_words = max(0, round((current_percent - prev_percent) / 100.0 * word_count))
-            if minutes_read is None:
-                db.execute(_sql(
-                    "INSERT INTO reading_activity(activity_date,book_key,format,minutes,words,wpm_mpw_sum,wpm_n) "
-                    "VALUES(:d,:bk,'Physical',0,:w,0,0) "
-                    "ON CONFLICT(activity_date,book_key,format) DO UPDATE SET words=words+excluded.words"),
-                    {"d": today_str, "bk": book_key, "w": add_words})
-            else:
-                db.execute(_sql(
-                    "INSERT INTO reading_activity(activity_date,book_key,format,minutes,words,wpm_mpw_sum,wpm_n) "
-                    "VALUES(:d,:bk,'Physical',:mins,:w,0,0) "
-                    "ON CONFLICT(activity_date,book_key,format) DO UPDATE SET "
-                    "words=words+excluded.words, minutes=excluded.minutes"),
-                    {"d": today_str, "bk": book_key, "w": add_words, "mins": max(0.0, float(minutes_read))})
+        # Credit only this save's advance from the last saved position (#183, #499), added
+        # to the day. The ebook/audiobook moves that position too, so a total-based figure
+        # would count its words a second time as paper.
+        add_words = round((current_percent - prev_percent) / 100.0 * word_count)
+        # A lower page corrects an earlier paper save, unless another format moved the
+        # position since: then the gap says nothing about the paper words.
+        if add_words < 0 and not _position_set_on_paper(db, db_reading.book_id):
+            add_words = 0
+        db.execute(_sql(
+            "INSERT INTO reading_activity(activity_date,book_key,format,minutes,words,wpm_mpw_sum,wpm_n) "
+            "VALUES(:d,:bk,'Physical',COALESCE(:mins,0),MAX(0,:w),0,0) "
+            "ON CONFLICT(activity_date,book_key,format) DO UPDATE SET "
+            "words=MAX(0,words+:w), minutes=COALESCE(:mins,minutes)"),
+            {"d": today_str, "bk": book_key, "w": add_words,
+             "mins": None if minutes_read is None else max(0.0, float(minutes_read))})
 
         # Record this sitting as a reading_sessions row too (#78), so physical
         # sittings appear in the per-session view like ebook/audio. PURELY ADDITIVE:
