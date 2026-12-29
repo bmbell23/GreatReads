@@ -188,7 +188,8 @@ class Reading(Base):
         if progress_percent is None:
             return None
 
-        return int((progress_percent / 100) * self.book.page_count)
+        # The epsilon undoes float error: a saved page must read back as itself (#501).
+        return int((progress_percent / 100) * self.book.page_count + 1e-6)
 
     @property
     def rating_overall(self) -> Optional[float]:

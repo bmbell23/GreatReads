@@ -405,14 +405,20 @@
         <div class="modal-dialog modal-dialog-centered modal-sm">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">Update progress</h5>
+                    <h5 class="modal-title" id="upTitle">Read on paper</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
                     <input type="hidden" id="upReadingId">
                     <div class="small text-muted mb-2" id="upBookTitle"></div>
+                    <button type="button" class="btn btn-success w-100" id="upStartBtn" onclick="GreatReads.startReadingSession()"><i class="fas fa-play me-1"></i>Start Reading</button>
+                    <div class="small text-muted border-top mt-3 pt-3 mb-2" id="upManualHead">Or log pages you've already read</div>
+                    <div class="mb-3" id="upStartPageWrap">
+                        <label class="form-label small mb-1" for="upStartPage">Started on page</label>
+                        <input type="number" class="form-control" id="upStartPage" min="0" step="1" inputmode="numeric">
+                    </div>
                     <div id="upPageWrap">
-                        <label class="form-label small mb-1" for="upPage">Page</label>
+                        <label class="form-label small mb-1" for="upPage" id="upPageLabel">Page you're on now</label>
                         <input type="number" class="form-control" id="upPage" min="0" step="1" inputmode="numeric">
                         <div class="form-text" id="upTotalPages"></div>
                     </div>
@@ -434,7 +440,6 @@
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-success me-auto" onclick="GreatReads.startReadingSession()"><i class="fas fa-play me-1"></i>Start Reading</button>
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="button" class="btn btn-primary" id="upSaveBtn">Save</button>
                 </div>
@@ -442,6 +447,26 @@
         </div>
     </div>
 
+
+    <!-- Start page check before a paper sitting (#501) -->
+    <div class="modal fade" id="physStartModal" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered modal-sm">
+            <form class="modal-content" id="psForm">
+                <div class="modal-header">
+                    <h5 class="modal-title">What page are you starting on?</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-muted mb-2" id="psBookTitle"></div>
+                    <input type="number" class="form-control form-control-lg text-center" id="psPage" min="0" step="1" inputmode="numeric" aria-label="Start page">
+                    <div class="form-text" id="psHint"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="submit" class="btn btn-success w-100"><i class="fas fa-play me-1"></i>Start Reading</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <!-- Reading session screen: live timer + lamp; auto-pauses on screen lock (#40).
          .sess-locked (#473): controls hidden (space kept, so the timer doesn't jump)
