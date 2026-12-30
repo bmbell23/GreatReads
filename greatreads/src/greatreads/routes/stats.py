@@ -134,7 +134,7 @@ async def get_reading_stats(
         else:
             avg_reading_speeds[format_name] = 0
 
-    # Books/Words/Pages Read by Author (top 10 authors + "Other") - broken down by media format
+    # Books/Words/Pages Read by Author (top 7 per metric) - broken down by media format
     author_books = {}
     author_words = {}
     author_pages = {}
@@ -168,13 +168,14 @@ async def get_reading_stats(
                         if pp:
                             author_pages[author][format_key] += pp
 
-    # Sort by total word count and get top 7
-    sorted_authors = sorted(
-        author_books.items(),
-        key=lambda x: author_words[x[0]]["Audio"] + author_words[x[0]]["Ebook"] + author_words[x[0]]["Physical"],
-        reverse=True
-    )
-    top_authors = sorted_authors[:7]
+    # Each metric ranks its own top 7 authors; ties go to the author with more words.
+    def _top_authors(totals):
+        ranked = sorted(
+            (a for a in totals if sum(totals[a].values())),
+            key=lambda a: (sum(totals[a].values()), sum(author_words[a].values())),
+            reverse=True,
+        )
+        return [{"author": a, **totals[a]} for a in ranked[:7]]
 
     # (No "Other" category — just show the top 7 authors as-is)
 
@@ -635,33 +636,9 @@ async def get_reading_stats(
         "books_by_format": format_counts,
         "reading_speed": avg_reading_speeds,
         "top_authors": {
-            "books": [
-                {
-                    "author": author,
-                    "Audio": author_books[author]["Audio"],
-                    "Ebook": author_books[author]["Ebook"],
-                    "Physical": author_books[author]["Physical"]
-                }
-                for author, _ in top_authors
-            ],
-            "words": [
-                {
-                    "author": author,
-                    "Audio": author_words[author]["Audio"],
-                    "Ebook": author_words[author]["Ebook"],
-                    "Physical": author_words[author]["Physical"]
-                }
-                for author, _ in top_authors
-            ],
-            "pages": [
-                {
-                    "author": author,
-                    "Audio": author_pages[author]["Audio"],
-                    "Ebook": author_pages[author]["Ebook"],
-                    "Physical": author_pages[author]["Physical"]
-                }
-                for author, _ in top_authors
-            ]
+            "books": _top_authors(author_books),
+            "words": _top_authors(author_words),
+            "pages": _top_authors(author_pages),
         },
         "books_by_genre": {
             "books": [
