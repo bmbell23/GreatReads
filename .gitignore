@@ -78,3 +78,6 @@ web/build-stamp.txt
 coverage.lcov
 htmlcov/
 .coverage
+
+# iOS (Xcode)
+xcuserdata/
