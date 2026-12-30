@@ -7,28 +7,39 @@ on:
     paths: ['ios-app/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
+# GitHub-hosted runners on purpose: this repo is public, so a fork's PR must never
+# run on one of our own machines. The two jobs are independent and run side by side.
 jobs:
-  build:
-    # GitHub-hosted on purpose: this repo is public, so a fork's PR must never
-    # run on one of our own machines.
+  device:
+    name: Compile for a real device (unsigned)
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Compile for a real device (unsigned)
-        run: >
+      - run: >
           xcodebuild -project ios-app/GreatReads.xcodeproj -scheme GreatReads -configuration Release
           -destination 'generic/platform=iOS' -derivedDataPath dd
           MARKETING_VERSION="$(cat version.txt)" CODE_SIGNING_ALLOWED=NO build
-      - name: Compile for the simulator
+
+  simulator:
+    name: Compile and run in a simulator
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
         run: >
           xcodebuild -project ios-app/GreatReads.xcodeproj -scheme GreatReads -configuration Debug
           -destination 'generic/platform=iOS Simulator' -derivedDataPath dd
-          MARKETING_VERSION="$(cat version.txt)" build
-      - name: Run it in a simulator
+          ONLY_ACTIVE_ARCH=YES ARCHS=arm64 MARKETING_VERSION="$(cat version.txt)" build
+      - name: Run
         run: ios-app/ci/simulator-test.sh dd/Build/Products/Debug-iphonesimulator/GreatReads.app
       - uses: actions/upload-artifact@v4
         if: always()
