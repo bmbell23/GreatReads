@@ -2002,7 +2002,7 @@ function grUpdatePhysicalProgress(addMinutes, session) {
     startEl.value = startPage;
     startEl.max = totalPages;
     // One id per sitting, so saving twice can't count it twice.
-    const sessionId = (window.crypto && window.crypto.randomUUID)
+    const sessionId = (session && session.id) ? session.id : (window.crypto && window.crypto.randomUUID)
         ? window.crypto.randomUUID()
         : ('phys-' + Date.now() + '-' + Math.floor(Math.random() * 1e9));
 
@@ -2090,6 +2090,7 @@ function grUpdatePhysicalProgress(addMinutes, session) {
                 ? await GROutbox.send(url, { method: 'PUT', kind: 'physical-session' })
                 : await fetch(url, { method: 'PUT' }).then(r => ({ queued: false, ok: r.ok, status: r.status }));
             const inst = bootstrap.Modal.getInstance(modalEl);
+            if (session && (sent.queued || sent.ok)) _sessForget(session.id);
             if (sent.queued) {
                 grSaveWipProgress(reading.id, pct, totalPages);
                 if (inst) inst.hide();
@@ -2112,6 +2113,8 @@ function grUpdatePhysicalProgress(addMinutes, session) {
         } catch (e) { console.warn('physical progress save failed', e); }
     };
 
+    // #514: closing "Finish sitting" without saving drops the sitting, as it always has.
+    if (session) modalEl.addEventListener('hidden.bs.modal', () => _sessForget(session.id), { once: true });
     bootstrap.Modal.getOrCreateInstance(modalEl).show();
 }
 
@@ -2159,11 +2162,89 @@ function _fmtTimer(sec) {
     const ss = String(s).padStart(2, '0');
     return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
-function _sessTick() { const t = document.getElementById('sessTimer'); if (t) t.textContent = _fmtTimer(_sessElapsedSec()); }
+// ---- The open sitting is kept on the phone (#514) --------------------------
+// Folding can rebuild the page, which used to lose the sitting while the old page played
+// on unseen. The newest page takes the kept sitting over; an older one lets go of it.
+const _SESS_KEY = 'gr_phys_session';
+const _SESS_PAGE = Date.now() + '-' + Math.random().toString(36).slice(2);
+const _SESS_BEAT_MS = 5000;     // how often a running sitting notes it's alive
+const _SESS_DEAD_MS = 60000;    // no beat for this long: the page died, so stop the clock there
+const _SESS_REBUILD_MS = 20000; // hidden, then rebuilt this soon: a fold, not a screen lock
+
+function _sessKept() {
+    try {
+        const k = JSON.parse(localStorage.getItem(_SESS_KEY) || 'null');
+        return k && k.id && k.reading && k.reading.id ? k : null;
+    } catch (_) { return null; }
+}
+// False once another page has taken this sitting over, or finished it.
+function _sessMine() {
+    if (!_sess.kept) return true;   // storage unavailable: nothing to compare with
+    const k = _sessKept();
+    return !!k && k.id === _sess.id && k.page === _SESS_PAGE;
+}
+function _sessKeep(claim) {
+    if (!_sess || (!claim && !_sessMine())) return;
+    const { tid, kept, ...state } = _sess;
+    _sess.beat = state.beat = Date.now();
+    try {
+        localStorage.setItem(_SESS_KEY, JSON.stringify({ ...state, page: _SESS_PAGE }));
+        _sess.kept = true;
+    } catch (_) {}
+}
+function _sessForget(id) {
+    const k = _sessKept();
+    if (k && k.id === id) { try { localStorage.removeItem(_SESS_KEY); } catch (_) {} }
+}
+// Take over the kept sitting. True if there was one.
+function _sessRestore() {
+    const k = _sessKept();
+    if (_sess || !k || !document.getElementById('readingSessionModal')) return false;
+    const now = Date.now();
+    const { page, ...state } = k;
+    _sess = { ...state, tid: null };
+    if (k.running && now - k.beat > _SESS_DEAD_MS) {
+        _sess.accSec += Math.max(0, k.beat - k.startMs) / 1000;
+        _sess.running = false;
+    } else if (!k.running && k.away && now - k.away < _SESS_REBUILD_MS) {
+        _sess.startMs = k.away;
+        _sess.running = true;
+    }
+    _sess.away = 0;
+    grActivePhysicalReading = k.reading;
+    _sessOpen();
+    return true;
+}
+// Another page has the sitting now: go quiet here, and save nothing.
+function _sessYield() {
+    if (!_sess) return;
+    _sessClose();
+}
+window.addEventListener('storage', e => {
+    if ((e.key === _SESS_KEY || e.key === null) && _sess && !_sessMine()) _sessYield();
+});
+document.addEventListener('DOMContentLoaded', _sessRestore);
+// Back to a page the browser had frozen: whatever it remembers may be out of date.
+window.addEventListener('pageshow', e => { if (e.persisted) { _sessYield(); _sessRestore(); } });
+
+function _sessTick() {
+    if (_sess && !_sessMine()) { _sessYield(); return; }
+    if (_sess && _sess.running && Date.now() - (_sess.beat || 0) >= _SESS_BEAT_MS) _sessKeep();
+    const t = document.getElementById('sessTimer'); if (t) t.textContent = _fmtTimer(_sessElapsedSec());
+}
 
 async function grStartReadingSession() {
     const reading = grActivePhysicalReading;
     if (!reading) return;
+    // #514: one sitting at a time. If one is still open, bring it back instead.
+    if (_sess && !_sessMine()) _sessYield();
+    if (_sess || _sessRestore()) {
+        const up = bootstrap.Modal.getInstance(document.getElementById('physProgressModal'));
+        if (up) up.hide();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('readingSessionModal')).show();
+        showToast(`You still have a sitting open for ${_sess.reading.book.title || 'this book'}`, 'info');
+        return;
+    }
     // Physical reading is page-based — require a page count first (#41). Route to
     // Edit Book to set it if missing.
     if (!(reading.book && reading.book.page_count)) {
@@ -2320,27 +2401,39 @@ function grReadPage(el, total) {
 function _sessBegin(reading, startPct) {
     if (_sess) return;
     const _sessNow = Date.now();
-    _sess = { readingId: reading.id, accSec: 0, startMs: _sessNow, origStartMs: _sessNow, running: true, tid: null,
+    const b = reading.book || {};
+    _sess = { id: 'phys-' + _sessNow + '-' + Math.floor(Math.random() * 1e9),
+              reading: { id: reading.id, current_progress_page: reading.current_progress_page,
+                         current_progress_percent: reading.current_progress_percent,
+                         book: { id: b.id, title: b.title, page_count: b.page_count } },
+              readingId: reading.id, accSec: 0, startMs: _sessNow, origStartMs: _sessNow, running: true, tid: null,
               startPct };  // origStartMs = true session start, never reset on resume (#89); startMs = current running segment's start; startPct = session start position (#78)
+    _sessOpen();
+}
+
+// Show the timer for `_sess`, new or taken over from another page, running or paused.
+function _sessOpen() {
+    const reading = _sess.reading, on = _sess.running;
+    _sessKeep(true);
     _grForceWake = true;   // never let the screen time out during a reading session
     document.getElementById('sessBookTitle').textContent = (reading.book && reading.book.title) || '';
-    document.getElementById('sessState').textContent = 'Reading…';
-    document.getElementById('sessResumeBtn').classList.add('d-none');
-    document.getElementById('sessPauseBtn').classList.remove('d-none');
+    document.getElementById('sessState').textContent = on ? 'Reading…' : 'Paused';
+    document.getElementById('sessResumeBtn').classList.toggle('d-none', on);
+    document.getElementById('sessPauseBtn').classList.toggle('d-none', !on);
     _sessTick();
-    _sess.tid = setInterval(_sessTick, 1000);
+    if (on) _sess.tid = setInterval(_sessTick, 1000);
     grApplyGlobalWakeLock();
 
     document.getElementById('sessPauseBtn').onclick = grSessionPause;
     document.getElementById('sessResumeBtn').onclick = grSessionResume;
     document.getElementById('sessDoneBtn').onclick = grSessionDone;
     grSessLockBind();
-    grSessSetLocked(true);     // #473: touch-locked from the start
+    grSessSetLocked(on);       // #473: touch-locked while it runs
     grSessBackGuard(true);
     document.addEventListener('visibilitychange', _sessVis);
 
     bootstrap.Modal.getOrCreateInstance(document.getElementById('readingSessionModal')).show();
-    grSessAmbientStart(reading);   // auto-play ambient music (Start Reading is a gesture)
+    grSessAmbientStart(reading, on);   // auto-play ambient music (Start Reading is a gesture)
     grSessBrightnessStart();       // apply remembered screen brightness
 }
 
@@ -2355,12 +2448,16 @@ function grSessionPause() {
     grSessSetLocked(false);           // #473: paused = nothing to protect, Resume is one tap
     grApplyGlobalWakeLock();
     grSessAmbientSetEditable(true);   // track change allowed only while paused
+    _sessKeep();
 }
 
 function grSessionResume() {
     if (!_sess || _sess.running) return;
+    if (!_sessMine()) { _sessYield(); return; }
     _sess.startMs = Date.now();
     _sess.running = true;
+    _sess.away = 0;
+    _sessKeep();
     _sessTick();
     _sess.tid = setInterval(_sessTick, 1000);
     document.getElementById('sessResumeBtn').classList.add('d-none');
@@ -2463,7 +2560,11 @@ function _sessVis() {
         if (_sessVisTid || !_sess || !_sess.running) return;
         _sessVisTid = setTimeout(() => {
             _sessVisTid = null;
-            if (document.hidden && _sess && _sess.running) grSessionPause();
+            if (document.hidden && _sess && _sess.running) {
+                grSessionPause();
+                _sess.away = Date.now();
+                _sessKeep();
+            }
         }, _SESS_HIDE_GRACE_MS);
     } else if (_sessVisTid) {
         // Visible again within the grace window → it was a fold, not a
@@ -2475,13 +2576,22 @@ function _sessVis() {
 
 function grSessionDone() {
     if (!_sess) return;
+    if (!_sessMine()) { _sessYield(); return; }
+    // Kept, paused, until "Finish sitting" is saved: a fold there must not lose it (#514).
+    if (_sess.running) grSessionPause();
     const mins = Math.round(_sessElapsedSec() / 60);
     // Capture the sitting's timing + start position before tearing _sess down, so
     // the save can record a Physical reading_sessions row (#78).
     // startMs = the TRUE session start (origStartMs), so started_at→ended_at spans the
     // real elapsed window even across pauses; seconds = active reading time (pauses
     // excluded) → session-time for WPM. (#89)
-    const session = { startMs: _sess.origStartMs, seconds: _sessElapsedSec(), startPct: _sess.startPct || 0 };
+    const session = { id: _sess.id, startMs: _sess.origStartMs, seconds: _sessElapsedSec(), startPct: _sess.startPct || 0 };
+    _sessClose();
+    grUpdatePhysicalProgress(mins, session);   // reopen popup; also logs a Physical session row (#78)
+}
+
+// Put the timer screen away and stop everything it runs.
+function _sessClose() {
     if (_sess.tid) clearInterval(_sess.tid);
     clearTimeout(_sessRelockTid);
     grSessBackGuard(false);
@@ -2492,9 +2602,12 @@ function grSessionDone() {
     _sess = null;
     grSessAmbientStop();
     grSessBrightnessStop();           // restore system brightness on leaving
-    const sm = bootstrap.Modal.getInstance(document.getElementById('readingSessionModal'));
-    if (sm) sm.hide();
-    grUpdatePhysicalProgress(mins, session);   // reopen popup; also logs a Physical session row (#78)
+    const el = document.getElementById('readingSessionModal'), sm = bootstrap.Modal.getInstance(el);
+    if (sm) {
+        sm.hide();
+        // Bootstrap ignores hide() while the screen is still sliding in: ask again once it has.
+        el.addEventListener('shown.bs.modal', () => { if (!_sess) sm.hide(); }, { once: true });
+    }
 }
 
 // ---- Ambient music for the physical reading session (#32) ------------------
@@ -2524,7 +2637,7 @@ function grSessAmbientLoad(tid, wantPlay) {
     _appAmb.addEventListener('loadedmetadata', function once() {
         _appAmb.removeEventListener('loadedmetadata', once);
         if (pos > 0 && pos < (_appAmb.duration || Infinity)) { try { _appAmb.currentTime = pos; } catch (_) {} }
-        if (wantPlay) _appAmb.play().catch(() => {});
+        if (wantPlay && _sess) _appAmb.play().catch(() => {});   // the sitting may have ended while it loaded
     });
     _appAmb.load();
 }
@@ -2543,7 +2656,7 @@ function grSessAmbientSetTrack(tid) {
     } catch (_) {}
     grSessAmbientLoad(tid, true);
 }
-async function grSessAmbientStart(reading) {
+async function grSessAmbientStart(reading, on) {
     _appAmb = document.getElementById('sessAmbientAudio');
     if (!_appAmb) return;
     _appAmb.loop = true;
@@ -2557,15 +2670,16 @@ async function grSessAmbientStart(reading) {
     if (!_appAmbTracks.length) {
         try { _appAmbTracks = ((await (await fetch(_AMB_BASE + '/tracks')).json()).tracks) || []; } catch (_) {}
     }
+    if (!_sess) return;                // ended while the list loaded: don't start music now
     if (sel) sel.innerHTML = _appAmbTracks.map(t => `<option value="${t.id}">${t.name}</option>`).join('');
     let tid = localStorage.getItem('gr_ambient_track_' + _appAmbKey) || localStorage.getItem('gr_ambient_last_track');
     if (tid && !_appAmbTracks.some(t => t.id === tid)) tid = null;   // saved track was deleted
     if (!tid && _appAmbTracks.length) tid = _appAmbTracks[0].id;
-    grSessAmbientSetEditable(false);   // running → locked
+    grSessAmbientSetEditable(!_sess.running);   // running → locked
     _appAmbIcon();
     if (!tid) return;
     if (sel) sel.value = tid;
-    grSessAmbientLoad(tid, true);      // auto-play
+    grSessAmbientLoad(tid, on);        // auto-play, unless it came back paused
 }
 function grSessAmbientStop() {
     if (_appAmb) { grSessAmbientSave(); try { _appAmb.pause(); } catch (_) {} }
