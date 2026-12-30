@@ -4,6 +4,7 @@
 Usage:
   python3 scripts/gen-icons.py             # LIVE: assets/app-icon.png -> web + app favicons + APK launcher
   python3 scripts/gen-icons.py --variants  # every assets/app-icon-<name>.png -> assets/generated/<name>/ set + preview
+  python3 scripts/gen-icons.py --ios       # just the iOS app icon (also part of LIVE)
   python3 scripts/gen-icons.py --preview    # contact sheet of the live icon + all variants (no writes to app)
 
 Approach (#243): the design (bookmark + its icons/shadow) sits on a solid background
@@ -160,7 +161,20 @@ def gen_live():
     print('   static/favicon.png + favicon_app_icon.png')
     print('APK launcher:')
     write_launcher(f'{ROOT}/simple-app/app/src/main/res', design, bg)
+    gen_ios()
     print('Done. (APK needs ./build-app.sh; web/app favicons live on next load — bump ?v= in the HTML to bust cache.)')
+
+def gen_ios():
+    """The one 1024px icon Xcode scales from. Extracted at the master's own size: the
+    usual 512px working size would be blown up and look soft. (#517)"""
+    global _MASK_S, _MASK
+    saved = _MASK_S, _MASK
+    _MASK_S, _MASK = Image.open(f'{ASSETS}/app-icon.png').height, None
+    design, bg = prep(f'{ASSETS}/app-icon.png')
+    _MASK_S, _MASK = saved
+    out = 'ios-app/GreatReads/Assets.xcassets/AppIcon.appiconset/icon-1024.png'
+    tile(1024, design, bg, hfrac=HFRAC_FG).convert('RGB').save(f'{ROOT}/{out}')
+    print('iOS app:\n  ', out)
 
 def gen_variants():
     out_root = f'{ASSETS}/generated'
@@ -191,5 +205,6 @@ def gen_preview():
 if __name__ == '__main__':
     arg = sys.argv[1] if len(sys.argv) > 1 else ''
     if arg == '--variants': gen_variants()
+    elif arg == '--ios': gen_ios()
     elif arg == '--preview': gen_preview()
     else: gen_live()
