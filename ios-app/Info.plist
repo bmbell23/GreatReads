@@ -34,6 +34,9 @@
 			</dict>
 		</dict>
 	</dict>
+	<!-- Cover uploads offer "Take Photo"; iOS kills the app if this text is missing. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo to use as a book cover.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

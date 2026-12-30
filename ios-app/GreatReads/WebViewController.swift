@@ -57,12 +57,12 @@ final class WebViewController: UIViewController {
         load(url)
     }
 
-    private func showOffline(for url: URL, error: Error) {
+    private func showOffline(for url: URL, reason: String) {
         failedURL = url
         var content = UIContentUnavailableConfiguration.empty()
         content.image = UIImage(systemName: "wifi.slash")
         content.text = "Can't reach GreatReads"
-        content.secondaryText = "Check that Tailscale is connected.\n\n\(error.localizedDescription)"
+        content.secondaryText = reason
         content.button = .borderedProminent()
         content.button.title = "Try again"
         content.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.retryIfOffline() }
@@ -98,11 +98,28 @@ final class WebViewController: UIViewController {
 extension WebViewController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // Saving files isn't built yet (#516). Don't let a download replace the page.
+        if action.shouldPerformDownload {
+            decisionHandler(.cancel)
+            return
+        }
         // A tapped link to another site opens in Safari, not inside the app.
         if action.navigationType == .linkActivated, let url = action.request.url,
            ["http", "https"].contains(url.scheme ?? ""), !isOurs(url) {
             UIApplication.shared.open(url)
             decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        // The proxy answers 502 while the app behind it restarts. Offer a retry, not a dead page.
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse,
+           http.statusCode >= 500, let url = http.url {
+            decisionHandler(.cancel)
+            showOffline(for: url, reason: "The server had a problem (error \(http.statusCode)). Try again in a minute.")
             return
         }
         decisionHandler(.allow)
@@ -120,7 +137,8 @@ extension WebViewController: WKNavigationDelegate {
         // another) is normal and must not cover a working page.
         guard nsError.domain == NSURLErrorDomain, nsError.code != NSURLErrorCancelled else { return }
         let url = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL
-        showOffline(for: url ?? Self.home, error: error)
+        showOffline(for: url ?? Self.home,
+                    reason: "Check that Tailscale is connected.\n\n\(error.localizedDescription)")
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
