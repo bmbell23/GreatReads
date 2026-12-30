@@ -213,6 +213,16 @@ def _calibre_has_format(conn: sqlite3.Connection, book_id: int) -> bool:
         return False
 
 
+def _calibre_ids_with_format(conn: sqlite3.Connection) -> set[int]:
+    """Ids of every Calibre book with a file behind it: _calibre_has_format in bulk.
+    Fails closed (empty set) for the same reason. (#511)"""
+    try:
+        return {r[0] for r in conn.execute("SELECT DISTINCT book FROM data")}
+    except Exception as exc:
+        logger.warning("Could not read Calibre formats: %s", exc)
+        return set()
+
+
 def _get_calibre_tags(conn: sqlite3.Connection, book_id: int) -> list[str]:
     """Genre-ish tags for a Calibre book. Skips Calibre's structured metadata tags
     (containing ':' or '=', e.g. 'series:…', 'genre:fantasy', 'nyt:…=…') so only
@@ -652,6 +662,10 @@ def refresh_calibre_metadata(db: Session) -> dict[str, Any]:
     stays sparse. This re-reads Calibre for every calibre-linked book and fills ONLY
     fields that are currently blank — date_published, word_count, series, series_number,
     universe — never clobbering values the user may have edited (the override layer).
+
+    Also marks the ebook owned once Calibre has its file. A sync can link a book in the
+    seconds between Calibre writing the record and storing the file, which leaves it
+    not owned. Ownership is only ever asserted here, never revoked. (#511, #286)
     """
     conn = _ro_connect(settings.calibre_db_path)
     if conn is None:
@@ -659,6 +673,10 @@ def refresh_calibre_metadata(db: Session) -> dict[str, Any]:
 
     rows = {str(r[0]): r for r in conn.execute(CALIBRE_QUERY).fetchall()}
     links = db.query(ExternalImport).filter_by(source="calibre").all()
+    with_file = _calibre_ids_with_format(conn)
+    owned_ebook_ids = {
+        b for (b,) in db.query(Inventory.book_id).filter(Inventory.owned_ebook == True)  # noqa: E712
+    }
 
     updated = 0
     changed: list[int] = []
@@ -709,7 +727,17 @@ def refresh_calibre_metadata(db: Session) -> dict[str, Any]:
 
         tags_added = _apply_tags(db, book, _get_calibre_tags(conn, cal_id))
 
-        if fills or tags_added:
+        now_owned = cal_id in with_file and book.id not in owned_ebook_ids
+        if now_owned:
+            inv = db.query(Inventory).filter_by(book_id=book.id).first()
+            if inv is None:
+                db.add(Inventory(book_id=book.id, owned_ebook=True))
+            else:
+                inv.owned_ebook = True
+            owned_ebook_ids.add(book.id)
+            logger.info("Calibre %s now has a file: marked book %s as an owned ebook", cal_id, book.id)
+
+        if fills or tags_added or now_owned:
             for k, v in fills.items():
                 setattr(book, k, v)
             updated += 1
