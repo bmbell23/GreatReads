@@ -12,6 +12,7 @@ final class WebViewController: UIViewController {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        ScreenBridge.install(in: config.userContentController, handler: self)
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -21,7 +22,10 @@ final class WebViewController: UIViewController {
 
     private let offlineView = UIContentUnavailableView(configuration: .empty())
     private var failedURL: URL?
-    private var backgroundWatch: NSKeyValueObservation?
+    private var watches: [NSKeyValueObservation] = []
+    private let screen = ScreenControl()
+    /// What the page says about its theme; nil until it has said.
+    private var pageIsDark: Bool?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -40,9 +44,10 @@ final class WebViewController: UIViewController {
         offlineView.isHidden = true
 
         // Carry the page's own colour behind the clock and home indicator.
-        backgroundWatch = webView.observe(\.underPageBackgroundColor) { [weak self] _, _ in
-            self?.matchPageColour()
-        }
+        watches = [
+            webView.observe(\.underPageBackgroundColor) { [weak self] _, _ in self?.matchPageColour() },
+            webView.observe(\.url) { [weak self] _, _ in self?.updateBars() },
+        ]
         load(Self.home)
     }
 
@@ -80,10 +85,26 @@ final class WebViewController: UIViewController {
 
     private func matchPageColour() {
         view.backgroundColor = webView.isHidden ? .systemBackground : webView.underPageBackgroundColor
-        setNeedsStatusBarAppearanceUpdate()
+        updateBars()
     }
 
+    private func updateBars() {
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+    }
+
+    /// Inside a book, same rule as Android: the ebook reader or the audiobook player.
+    private var isBookOpen: Bool {
+        guard isViewLoaded, !webView.isHidden, let page = webView.url?.lastPathComponent else { return false }
+        return page == "reader.html" || page == "player.html"
+    }
+
+    override var prefersStatusBarHidden: Bool { isBookOpen }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+    override var prefersHomeIndicatorAutoHidden: Bool { isBookOpen }
+
     override var preferredStatusBarStyle: UIStatusBarStyle {
+        if let pageIsDark, isViewLoaded, !webView.isHidden { return pageIsDark ? .lightContent : .darkContent }
         guard isViewLoaded, !webView.isHidden, let colour = webView.underPageBackgroundColor else { return .default }
         var white: CGFloat = 1
         guard colour.resolvedColor(with: traitCollection).getWhite(&white, alpha: nil) else { return .default }
@@ -127,6 +148,10 @@ extension WebViewController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         failedURL = nil
+        // A new page starts clean and asks again for what it needs, so a page that
+        // left without tidying up can't keep the screen awake or its brightness.
+        screen.reset()
+        pageIsDark = nil
         setOffline(false)
     }
 
@@ -144,6 +169,24 @@ extension WebViewController: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // iOS reclaims the page's memory in the background; without this it stays blank.
         load(webView.url ?? Self.home)
+    }
+}
+
+// MARK: - Requests from the page
+
+extension WebViewController: WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Self.home.host,
+              let body = message.body as? [String: Any], let name = body["name"] as? String,
+              let value = body["value"] as? NSNumber else { return }
+        switch name {
+        case "keepScreenOn": screen.keepAwake(value.boolValue)
+        case "setBrightness": screen.setBrightness(value.doubleValue)
+        case "setDarkPage":
+            pageIsDark = value.boolValue
+            updateBars()
+        default: break
+        }
     }
 }
 
