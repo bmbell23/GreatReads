@@ -512,8 +512,8 @@
            the phone is folded (or any narrow viewport) the button is greyed
            out and ignores taps. */
         .icon-btn.disabled { opacity: 0.35; pointer-events: none; }
-        /* Top buttons (#463): one row under the clock, in two groups whose outer icons line
-           up with the text edges (40px) and stay clear of the bookmark ribbons. One icon
+        /* Top buttons (#463): one row under the clock, in two groups whose outer icons sit
+           40px from the edges and stay clear of the bookmark ribbons. One icon
            style for all: 22px line drawings in currentColor, quiet until pressed.
            Above page content, below all overlays (10000+). */
         .top-btns {
@@ -521,8 +521,10 @@
             display: flex; pointer-events: none;
             -webkit-user-select: none; user-select: none;
         }
-        #top-btns-left  { left: 40px; }
-        #top-btns-right { right: 40px; }
+        /* --bar-inset (#535): how far the clock, icons, ribbon and stats sit from the sides.
+           44px, or the side margin when that's wider: see _layoutBars(). */
+        #top-btns-left  { left: calc(var(--bar-inset, 44px) - 4px); }
+        #top-btns-right { right: calc(var(--bar-inset, 44px) - 4px); }
         .top-btn {
             width: 42px; height: 36px; padding: 0;
             display: flex; align-items: center; justify-content: flex-start;
@@ -776,7 +778,7 @@
             z-index: 9600;  /* above page content, below all overlays (10000+) — #115 */
             display: flex;
             align-items: center;
-            padding: 0 44px;           /* inset from curved-screen edges */
+            padding: 0 var(--bar-inset, 44px);   /* inset from curved-screen edges */
             font-size: 12px;
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
             color: rgba(0, 0, 0, 0.45); /* Darker for light reader background */
@@ -790,11 +792,11 @@
         }
         #status-clock {
             position: absolute;
-            left: 44px;
+            left: var(--bar-inset, 44px);
         }
         #build-stamp {
             position: absolute;
-            right: 44px;
+            right: var(--bar-inset, 44px);
             cursor: pointer;
             pointer-events: auto; /* allow tapping to download APK */
             -webkit-tap-highlight-color: transparent;
@@ -809,7 +811,7 @@
         #bookmark-corner {
             position: fixed;
             top: 0;
-            right: 0;
+            right: calc(var(--bar-inset, 44px) - 44px);   /* hangs just outside the inset */
             width: 40px;
             height: 56px;   /* stops above the text, which starts at 60px (#495) */
             z-index: 9600;  /* above page content, below all overlays (10000+) — was 99998, stole taps from the settings ✕ (#115) */
@@ -1509,7 +1511,17 @@
             <span class="setting-label">Margins</span>
             <div class="setting-controls">
                 <input type="range" class="font-slider" id="side-pad-slider" aria-label="Side margins"
-                       min="8" max="60" step="4" oninput="setSidePad(this.value)">
+                       min="2" max="20" step="1" oninput="setSidePad(this.value)">
+                <span id="side-pad-label" style="flex:0 0 auto;min-width:36px;text-align:right;font-size:14px;color:#6c757d;"></span>
+            </div>
+        </div>
+        <div class="setting-group">
+            <span class="setting-label">Top &amp; bottom bars</span>
+            <div class="setting-controls">
+                <div class="pill-toggle" id="bar-margin-pills">
+                    <button data-v="1" onclick="setBarMargins(true)">Match margins</button>
+                    <button data-v="0" onclick="setBarMargins(false)">Full width</button>
+                </div>
             </div>
         </div>
 
@@ -1671,7 +1683,7 @@
          flashing meaningless "—" values before the reader settles. -->
     <div id="page-progress" style="position:fixed;bottom:-3px;left:0;right:0;pointer-events:none;z-index:9000;
          -webkit-user-select:none;user-select:none;
-         flex-direction:column;padding:4px 44px;display:none;
+         flex-direction:column;padding:4px var(--bar-inset, 44px);display:none;
          font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
          color:rgba(0,0,0,0.55);background:transparent;">
         <!-- Row 1: live reading-speed metrics. Floated ~10px above Row 2 via margin-bottom. -->
@@ -2588,13 +2600,33 @@
         let columnStride = 0;     // columnWidth + columnGap (must equal pageWidth)
         let currentColumnCount = 1; // live: 1 (single page) or 2 (dual page).
                                   // Set by calculatePages(); read by margin/long-press logic.
-        // Gutter on each side of the text, in px. A setting, per device (#490).
-        const SIDE_PAD_KEY = 'ereader.sidePad', SIDE_PAD_DEFAULT = 28, SIDE_PAD_MIN = 8, SIDE_PAD_MAX = 60;
-        let sidePad = SIDE_PAD_DEFAULT;
+        // Gutter on each side of the text. A setting, per device (#490): a percentage of the
+        // page's width, so it looks the same folded and unfolded (#535).
+        const SIDE_PCT_KEY = 'ereader.sidePadPct', SIDE_PCT_DEFAULT = 7, SIDE_PCT_MIN = 2, SIDE_PCT_MAX = 20;
+        const BAR_MARGINS_KEY = 'ereader.barMargins', BAR_INSET = 44;
+        let sidePct = SIDE_PCT_DEFAULT;
+        let sidePad = 28;            // the same in px, for the page last laid out
+        let barMargins = true;       // the top and bottom bars follow the margins (#535)
+        const _clampPct = v => Math.max(SIDE_PCT_MIN, Math.min(SIDE_PCT_MAX, Math.round(v) || SIDE_PCT_DEFAULT));
         try {
-            const v = parseInt(localStorage.getItem(SIDE_PAD_KEY), 10);
-            if (v >= SIDE_PAD_MIN && v <= SIDE_PAD_MAX) sidePad = v;
+            const pct = parseFloat(localStorage.getItem(SIDE_PCT_KEY));
+            const px = parseFloat(localStorage.getItem('ereader.sidePad'));   // before #535, on a 412px phone
+            if (pct) sidePct = _clampPct(pct);
+            else if (px) sidePct = _clampPct(px / 412 * 100);
+            barMargins = localStorage.getItem(BAR_MARGINS_KEY) !== '0';
         } catch (e) {}
+        function _showMarginPrefs() {
+            document.getElementById('side-pad-slider').value = sidePct;
+            document.getElementById('side-pad-label').textContent = sidePct + '%';
+            document.querySelectorAll('#bar-margin-pills button')
+                .forEach(b => b.classList.toggle('active', (b.dataset.v === '1') === barMargins));
+        }
+        // Never nearer the edge than usual, and always room for the bottom stats.
+        function _layoutBars() {
+            const pad = barMargins ? (scrollMode ? _scrollPad : sidePad) : 0;
+            const inset = Math.max(BAR_INSET, Math.min(pad, Math.floor((pageWidth - 320) / 2)));
+            document.documentElement.style.setProperty('--bar-inset', inset + 'px');
+        }
         // Anchor of the first paragraph on the most recently rendered page.
         // Updated at the end of renderEpubPage(), when columnStride /
         // currentEpubPage / the DOM are guaranteed to be consistent. Read
@@ -2640,8 +2672,7 @@
             const quoted = Array.from(epubContent.querySelectorAll('blockquote'))
                 .reduce((n, q) => n + (q.parentElement.closest('blockquote') ? 0 : q.textContent.length), 0);
             epubContent.classList.toggle('quotes-are-body', quoted > epubContent.textContent.length / 2);
-            const padSlider = document.getElementById('side-pad-slider');
-            if (padSlider) padSlider.value = sidePad;
+            _showMarginPrefs();
             // Re-apply persisted display prefs (alignment / font-family /
             // hyphenation / flip) now that the element actually has content.
             applyReaderPrefs();
@@ -3274,7 +3305,8 @@
         // ---------- Scroll mode (#459) ----------
         // "y" below is always a distance down the book, i.e. a scrollTop value.
         const SCROLL_TOP = 60, SCROLL_BOTTOM = 40;   // keep in step with body.scroll-mode CSS
-        const SCROLL_MAX_TEXT = 720;                 // widest text column (unfolded, desktop)
+        const SCROLL_MAX_TEXT = 720;                 // widest text column on a very wide window
+        const SCROLL_WIDE = 1100;                    // wider than an unfolded phone: desktop, iPad on its side
         let _scrollViewH = 0;       // height of the scrolling band
         let _scrollStride = 0;      // one virtual page: a screenful minus one line of overlap
         let _scrollMax = 0;         // last reachable scrollTop
@@ -3456,9 +3488,10 @@
             currentColumnCount = 1;
             clearDualPageChapterBreaks();
             _scrollViewH = Math.max(120, vpHeight - SCROLL_TOP - SCROLL_BOTTOM);
-            _scrollPad   = Math.max(sidePad,
-                // Wide screens: the setting widens or narrows the column around its usual width.
-                Math.floor((pageWidth - SCROLL_MAX_TEXT) / 2) + 2 * (sidePad - SIDE_PAD_DEFAULT));
+            _scrollPad   = pageWidth <= SCROLL_WIDE ? sidePad : Math.max(sidePad,
+                // The setting widens or narrows the column around its usual width.
+                Math.floor((pageWidth - SCROLL_MAX_TEXT) / 2 + (sidePct - SIDE_PCT_DEFAULT) / 100 * pageWidth));
+            _layoutBars();
             viewport.style.width  = pageWidth + 'px';
             viewport.style.height = _scrollViewH + 'px';
             Object.assign(content.style, {
@@ -3910,6 +3943,12 @@
             _lastPaginatedW = pageWidth;
             _lastPaginatedH = vpHeight;
 
+            // Dual-page mode: when the foldable is open (wide + landscape) we
+            // show two columns per visible page. Stride is still one viewport.
+            const dual = !scrollMode && (isDualPage || (pageWidth >= 900 && pageWidth > vpHeight));
+            const columnCount = dual ? 2 : 1;
+            sidePad = Math.round(sidePct / 100 * pageWidth / columnCount);
+
             document.body.classList.toggle('scroll-mode', scrollMode);
             if (scrollMode) {
                 _layoutScroll(content, viewport, vpHeight, { fineAnchor, anchorIdx, prevProgress });
@@ -3927,10 +3966,7 @@
             content.style.width = pageWidth + 'px';
             content.style.height = vpHeight + 'px';
 
-            // Dual-page mode: when the foldable is open (wide + landscape) we
-            // show two columns per visible page. Stride is still one viewport.
-            const dual = isDualPage || (pageWidth >= 900 && pageWidth > vpHeight);
-            const columnCount = dual ? 2 : 1;
+            _layoutBars();
             currentColumnCount = columnCount;
 
             // PAGINATION INVARIANT (the only thing that matters):
@@ -4557,9 +4593,16 @@
         // Side margins (#490): same one-anchor-per-drag path as the font size.
         function setSidePad(v) {
             if (fontChangeAnchor == null) fontChangeAnchor = captureReadingAnchor();
-            sidePad = Math.max(SIDE_PAD_MIN, Math.min(SIDE_PAD_MAX, parseInt(v, 10) || SIDE_PAD_DEFAULT));
-            try { localStorage.setItem(SIDE_PAD_KEY, String(sidePad)); } catch (e) {}
+            sidePct = _clampPct(parseFloat(v));
+            try { localStorage.setItem(SIDE_PCT_KEY, String(sidePct)); } catch (e) {}
+            _showMarginPrefs();
             scheduleFontReflow();
+        }
+        function setBarMargins(on) {
+            barMargins = !!on;
+            try { localStorage.setItem(BAR_MARGINS_KEY, on ? '1' : '0'); } catch (e) {}
+            _showMarginPrefs();
+            _layoutBars();       // no reflow: the text doesn't move
         }
 
         // ---------- Reading-state persistence ----------
