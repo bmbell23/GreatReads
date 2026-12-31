@@ -1155,31 +1155,34 @@ function grOpenBookActions(book, opts = {}, keepNav = false) {
 
     document.getElementById('openBookTitle').textContent = opts.title || book.title || '';
 
-    // Detail rows: author / series / words / pages, plus any caller extras (WPD…).
-    const rows = [];
+    // #531: `head` is the short summary beside the cover, `live` the rows about the current
+    // read (position / planned), `rows` the reference facts folded under "Details".
+    const head = [], live = [], rows = [], facts = [];
     // Author is a link → all books by this author (mirrors Series) (#155). With #192,
     // show the primary + a (+N) reveal for additional authors when present.
     const _ct = book.contributors || {};
-    if (_ct.authors && _ct.authors.length) rows.push(['Author', grContribLinks(_ct.authors, 'author')]);
-    else if (book.author) rows.push(['Author',
+    if (_ct.authors && _ct.authors.length) head.push(['author', grContribLinks(_ct.authors, 'author')]);
+    else if (book.author) head.push(['author',
         `<a href="#" class="gba-link" onclick="GreatReads.openAuthorName('${encodeURIComponent(book.author).replace(/'/g, '%27')}');return false;">${grEsc(book.author)}</a>`]);
     if (book.series) {
         const num = (book.series_number != null) ? ' #' + book.series_number : '';
-        rows.push(['Series', `${book.universe ? book.universe + ': ' : ''}${book.series}${num}`]);
+        head.push(['series', grEsc(`${book.universe ? book.universe + ': ' : ''}${book.series}${num}`)]);
     }
     if (_ct.narrators && _ct.narrators.length) {   // #192 primary + (+N) additional
-        rows.push(['Narrator', grContribLinks(_ct.narrators, 'narrator')]);
+        head.push(['narrator', '<i class="fas fa-microphone me-1" title="Narrator"></i>' + grContribLinks(_ct.narrators, 'narrator')]);
     } else if (book.narrator) {   // #190 fallback — split the flat string into links
         const nlinks = String(book.narrator).split(',').map(s => s.trim()).filter(Boolean).map(n =>
             `<a href="#" class="gba-link" onclick="GreatReads.openNarrator('${encodeURIComponent(n).replace(/'/g, '%27')}');return false;">${grEsc(n)}</a>`).join(', ');
-        rows.push(['Narrator', nlinks]);
+        head.push(['narrator', '<i class="fas fa-microphone me-1" title="Narrator"></i>' + nlinks]);
     }
     if (book.date_published) {
         // date-only ISO → parse at local midnight so the day doesn't shift a TZ back.
         const iso = String(book.date_published);
         const d = new Date(iso.length <= 10 ? iso + 'T00:00:00' : iso);
         if (!isNaN(d.getTime())) {
-            rows.push(['Published', d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })]);
+            const full = d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+            rows.push(['Published', full]);
+            facts.push(d > new Date() ? `Out ${full}` : d.getFullYear());   // unreleased → the day matters
         }
     }
     // Length: words + pages on one line to keep the field list short (#127). When we have
@@ -1189,13 +1192,19 @@ function grOpenBookActions(book, opts = {}, keepNav = false) {
     const lenParts = [];
     if (book.word_count) lenParts.push(`${Number(book.word_count).toLocaleString()} words`);
     else if (book.page_count) lenParts.push(`≈ ${Math.round(book.page_count * 300 / 1000)}k words (est.)`);
-    if (book.page_count) lenParts.push(`${Number(book.page_count).toLocaleString()} pages`);
+    if (book.page_count) {
+        lenParts.push(`${Number(book.page_count).toLocaleString()} pages`);
+        facts.push(`${Number(book.page_count).toLocaleString()} pages`);
+    }
     // Audiobook runtime from ABS (#213) — '13h 42m' (or '54m' under an hour).
     if (book.audio_duration_seconds) {
         const totMin = Math.round(book.audio_duration_seconds / 60);
         const h = Math.floor(totMin / 60), m = totMin % 60;
-        lenParts.push(h ? `${h}h ${m}m` : `${m}m`);
+        const len = h ? `${h}h ${m}m` : `${m}m`;
+        lenParts.push(len);
+        facts.push(len);
     }
+    if (facts.length) head.push(['facts', facts.join(' · ')]);
     if (lenParts.length) rows.push(['Length', lenParts.join(' • ')]);
     // Ratings (#150): your private rating (mean of each rated read's overall — the
     // average of the 5 core sub-ratings, EXCLUDING spice/horror — averaged across the
@@ -1214,13 +1223,7 @@ function grOpenBookActions(book, opts = {}, keepNav = false) {
         const parts = [];
         if (priv != null) parts.push(`You ${priv.toFixed(1)}`);
         if (book.public_rating != null) parts.push(`Public ${Number(book.public_rating).toFixed(1)}`);
-        if (parts.length) rows.push(['Ratings', `★ ${parts.join(' · ')}`]);
-    }
-    // Read history (#529): how many times, and when. The page's copy of the book often
-    // lacks readings[], so this shows the count at once and the dates fill in below.
-    if (book.id != null) {
-        const n = book.read_count || 0;
-        rows.push(['Read', `<span id="gbaReads" data-book="${book.id}">${n ? grTimes(n) : '…'}</span>`]);
+        if (parts.length) head.push(['rating', `<i class="fas fa-star"></i> ${parts.join(' · ')}`]);
     }
     if (Array.isArray(opts.detailRows)) rows.push(...opts.detailRows.filter(Boolean));
 
@@ -1274,7 +1277,7 @@ function grOpenBookActions(book, opts = {}, keepNav = false) {
     const planned = !!(r && !r.date_started && !r.date_finished_actual);
     if (planned) {
         const es = r.date_est_start, ee = r.date_est_end || r.date_finished_estimate;
-        if (es || ee) rows.push(['Planned', `${es ? formatDateSmart(es) : 'TBD'} – ${ee ? formatDateSmart(ee) : 'TBD'}`]);
+        if (es || ee) live.push(['Planned', `${es ? formatDateSmart(es) : 'TBD'} – ${ee ? formatDateSmart(ee) : 'TBD'}`]);
     }
     // Reading Position (in-progress): current % with the high-water mark appended async.
     // Show TENTHS (not a whole-percent round) so this matches the reader and the actual
@@ -1285,7 +1288,7 @@ function grOpenBookActions(book, opts = {}, keepNav = false) {
         const cur = curExact.toFixed(1);
         const pages = book.page_count || 0;
         const pg = pages ? ` · p. ${Math.max(1, Math.round((curExact / 100) * pages))} of ${pages.toLocaleString()}` : '';
-        rows.push(['Reading Position', `<span id="gbaPos">${cur}%</span><span id="gbaPage" class="text-muted">${pg}</span>`]);
+        live.push(['Reading Position', `<span id="gbaPos">${cur}%</span><span id="gbaPage" class="text-muted">${pg}</span>`]);
     }
     // Reading Sessions summary (N @ avg) — filled async from the sessions list (#127).
     const startedOrFinished = !!(r && (r.is_started || r.is_finished)) || (book.read_count || 0) > 0;
@@ -1311,15 +1314,30 @@ function grOpenBookActions(book, opts = {}, keepNav = false) {
     }
     const noFormats = !canRead && !canListen && !phys;
     // Row 1: cover top-left, text fields top-right.
-    const detailsInner = rows.length ? `<div class="open-details">
-        ${rows.map(([k, v]) => `<div class="d-flex justify-content-between gap-3">
+    const rowsHtml = list => list.map(([k, v]) => `<div class="d-flex justify-content-between gap-3">
             <span class="text-muted">${k}</span><span class="fw-medium text-end">${v}</span>
-        </div>`).join('')}</div>` : '';
+        </div>`).join('');
+    // Read history + its award (#529, #531): the page's copy of the book often lacks
+    // readings[], so the count shows at once and the dates fill in below.
+    const readCount = book.read_count || 0;
+    const award = book.id != null
+        ? `<div id="gbaReads" data-book="${book.id}">${grReadAwardHtml(readCount, null)}</div>` : '';
     const row1 = `
         <div class="col-12"><div class="d-flex gap-3 align-items-start">
-            <div class="gba-detail-cover flex-shrink-0">${coverInner}</div>
-            <div class="flex-grow-1">${detailsInner}</div>
+            <div class="gba-cover-wrap flex-shrink-0" id="gbaCover" data-tier="${grReadTier(readCount)}">
+                <div class="gba-detail-cover">${coverInner}</div>
+                <span class="gba-seal">×${readCount}</span>
+            </div>
+            <div class="flex-grow-1" style="min-width:0;">
+                <div class="gba-head">${head.map(([k, v]) => `<div class="gba-head-${k}">${v}</div>`).join('')}</div>
+                ${award}
+                ${live.length ? `<div class="open-details mt-2">${rowsHtml(live)}</div>` : ''}
+            </div>
         </div></div>`;
+    const moreRow = rows.length ? `<div class="col-12"><details class="gba-more">
+            <summary>Details<span id="gbaMoreSum" class="text-muted"></span></summary>
+            <div class="open-details" id="gbaDetails">${rowsHtml(rows)}</div>
+        </details></div>` : '';
     // Row 2: format reading buttons in a row, under the cover + fields.
     const formatRow = noFormats
         ? '<div class="col-12 text-muted small" id="grNotOwnedNote"><i class="fas fa-book me-1"></i>Not in your library.</div>'
@@ -1467,7 +1485,7 @@ function grOpenBookActions(book, opts = {}, keepNav = false) {
              <div class="small" style="white-space:pre-line;max-height:16em;overflow:auto;text-align:justify;hyphens:auto;">${grEsc(synText)}</div></div>` : '';
 
     document.getElementById('openBookOptions').innerHTML =
-        row1 + formatRow + extraInfo + secondary + tagChips + synBlock;
+        row1 + formatRow + extraInfo + moreRow + secondary + tagChips + synBlock;
     grLastPopup = { book, opts, keepNav };   // #157: so editors can return here
     bootstrap.Modal.getOrCreateInstance(document.getElementById('openBookModal')).show();
 
@@ -1514,8 +1532,9 @@ function grOpenBookActions(book, opts = {}, keepNav = false) {
     if (book.id != null) {
         apiCall(`/stats/book-time/${book.id}`).then(d => {
             if (!d || !(d.total_minutes > 0)) return;
-            const det = document.querySelector('#openBookOptions .open-details');
-            if (!det) return;
+            const det = document.getElementById('gbaDetails');
+            if (!det || String(grActiveBook && grActiveBook.id) !== String(book.id)) return;
+            document.getElementById('gbaMoreSum').textContent = ` · ${formatDuration(d.total_minutes)} read`;
             const parts = [];
             for (const fmt of ['Ebook', 'Audio', 'Physical']) {
                 const f = d.formats && d.formats[fmt];
@@ -1532,15 +1551,19 @@ function grOpenBookActions(book, opts = {}, keepNav = false) {
 
     // Read history (#529). data-book guards against a slow answer landing on the next book.
     if (book.id != null) {
-        const fillReads = html => {
+        const fillReads = readings => {
             const el = document.getElementById('gbaReads');
-            if (el && el.dataset.book === String(book.id)) el.innerHTML = html;
+            if (!el || el.dataset.book !== String(book.id)) return;
+            const n = readings.filter(x => x.date_finished_actual).length;
+            el.innerHTML = grReadAwardHtml(n, readings);
+            const cover = document.getElementById('gbaCover');
+            cover.dataset.tier = grReadTier(n);
+            cover.querySelector('.gba-seal').textContent = `×${n}`;
         };
         apiCall(`/books/${book.id}/details`, { silent: true })
-            .then(d => fillReads(grReadHistoryHtml(d.readings)))
-            .catch(() => {   // offline: use what the page has, and never claim "Not yet"
-                if (Array.isArray(book.readings) && book.readings.length) fillReads(grReadHistoryHtml(book.readings));
-                else if (!book.read_count) fillReads('—');
+            .then(d => fillReads(d.readings || []))
+            .catch(() => {   // offline: use what the page has, else keep the count shown above
+                if (Array.isArray(book.readings) && book.readings.length) fillReads(book.readings);
             });
     }
 
@@ -1722,30 +1745,44 @@ function grSortReadings(readings) {
     const key = r => r.date_started || r.date_finished_actual || r.date_est_start || '9999-12-31';
     return [...(readings || [])].sort((a, b) => String(key(a)).localeCompare(String(key(b))));
 }
-// "Read" row of the book popup (#529): finished count, then a line per read, newest first.
-// Planned reads are left out; current and abandoned ones are listed but not counted.
-function grTimes(n) { return n === 1 ? '1 time' : `${n} times`; }
-function grReadHistoryHtml(readings) {
-    const begun = grSortReadings(readings).reverse()
-        .filter(r => r.date_started || r.date_finished_actual || r.date_dnf);
-    const done = begun.filter(r => r.date_finished_actual).length;
+// Read history in the book popup (#529) and the award it earns (#531). Only finished
+// reads count; current and abandoned ones are listed, planned ones are left out.
+const GR_READ_TIERS = [null, 'Finished', 'Worth a second look', 'Old friend', 'Comfort read', 'Part of the furniture'];
+function grReadTier(n) { return Math.min(Math.max(n || 0, 0), 5); }
+function grTimes(n) { return n === 1 ? 'Read once' : n === 2 ? 'Read twice' : `Read ${n} times`; }
+// readings = null while the dates are still loading.
+function grReadAwardHtml(n, readings) {
+    const lines = readings ? grReadLinesHtml(readings) : '';
+    if (!n) {
+        if (lines) return `<div class="gba-award" data-tier="0"><div>${lines}</div></div>`;
+        return readings ? '<div class="gba-unread">Not read yet</div>' : '';
+    }
+    const t = grReadTier(n);
+    return `<div class="gba-award" data-tier="${t}">
+        <span class="gba-medal"><i class="fas ${t >= 5 ? 'fa-crown' : t >= 3 ? 'fa-trophy' : t === 2 ? 'fa-medal' : 'fa-check'}"></i></span>
+        <div><div class="gba-award-title">${GR_READ_TIERS[t]}</div>
+        <div class="gba-award-count">${grTimes(n)}</div>${lines}</div></div>`;
+}
+function grReadLinesHtml(readings) {
     const icons = { Ebook: 'fa-tablet-alt', Audio: 'fa-headphones', Physical: 'fa-book' };
-    // Always with the year: this is history, and "Dec 31" is ambiguous a day later.
-    const day = iso => {
+    // Always with a year: this is history, and "Dec 31" is ambiguous a day later.
+    const day = (iso, year = true) => {
         const [y, m, d] = iso.split('-').map(Number);
-        return new Date(y, m - 1, d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+        return new Date(y, m - 1, d).toLocaleDateString('en-US',
+            { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) });
     };
-    const lines = begun.map(r => {
-        const start = r.date_started, end = r.date_finished_actual || r.date_dnf;
-        let when;
-        if (!end) when = `${r.date_paused ? 'Paused' : 'Reading now'}, started ${day(start)}`;
-        else if (!start || start === end) when = day(end);
-        else when = `${day(start)} – ${day(end)}`;
-        if (!r.date_finished_actual && r.date_dnf) when += ' (did not finish)';
-        const icon = icons[r.media] ? `<i class="fas ${icons[r.media]} me-1" title="${r.media}"></i>` : '';
-        return `<div class="text-muted small fw-normal">${icon}${when}</div>`;
-    });
-    return (done ? grTimes(done) : 'Not yet') + lines.join('');
+    return grSortReadings(readings).reverse()
+        .filter(r => r.date_started || r.date_finished_actual || r.date_dnf)
+        .map(r => {
+            const start = r.date_started, end = r.date_finished_actual || r.date_dnf;
+            let when;
+            if (!end) when = `${r.date_paused ? 'Paused' : 'Reading now'}, started ${day(start)}`;
+            else if (!start || start === end) when = day(end);
+            else when = `${day(start, start.slice(0, 4) !== end.slice(0, 4))} – ${day(end)}`;
+            if (!r.date_finished_actual && r.date_dnf) when += ' (did not finish)';
+            const icon = icons[r.media] ? `<i class="fas ${icons[r.media]} me-1" title="${r.media}"></i>` : '';
+            return `<div class="gba-read-line">${icon}${when}</div>`;
+        }).join('');
 }
 function grReadLabel(reading, index) {
     let sub;

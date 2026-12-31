@@ -1145,6 +1145,69 @@ html, body {
 .open-details > div { padding: 3px 0; border-bottom: 1px solid var(--gr-line-2); }
 .open-details > div:last-child { border-bottom: none; }
 
+/* Summary beside the cover (#531) */
+.gba-head { display: flex; flex-direction: column; gap: 3px; font-size: .9rem; overflow-wrap: anywhere; }
+.gba-head-author { font-size: 1.05rem; font-weight: 600; }
+.gba-head-series { color: var(--gr-ink-3); }
+.gba-head-narrator, .gba-head-facts { color: var(--gr-muted); font-size: .82rem; }
+.gba-head-rating i { color: #e0a800; }
+.gba-unread { margin-top: 10px; color: var(--gr-muted); font-size: .85rem; }
+.gba-more { font-size: .85rem; border: 1px solid var(--gr-line); border-radius: 8px; padding: 6px 12px; }
+.gba-more summary { cursor: pointer; font-weight: 600; }
+.gba-more[open] summary { margin-bottom: 4px; }
+
+/* Read awards (#531): the more often a book was finished, the richer its frame.
+   1 bronze, 2 silver, 3 gold, 4 ruby, 5+ every colour at once. */
+[data-tier="1"] { --tier: #b87333; --tier-2: #e0a878; }
+[data-tier="2"] { --tier: #7f8fa3; --tier-2: #d5dee9; }
+[data-tier="3"] { --tier: #d99a00; --tier-2: #ffe08a; }
+[data-tier="4"] { --tier: #c2255c; --tier-2: #ff9ec0; }
+[data-tier="5"] { --tier: #7048e8; --tier-2: #ffd43b; }
+.gba-cover-wrap { position: relative; border-radius: 9px; }
+.gba-cover-wrap:not([data-tier="0"]) { padding: 3px; background: linear-gradient(135deg, var(--tier), var(--tier-2), var(--tier)); }
+.gba-cover-wrap[data-tier="3"], .gba-cover-wrap[data-tier="4"], .gba-cover-wrap[data-tier="5"] {
+    box-shadow: 0 0 18px color-mix(in srgb, var(--tier) 60%, transparent);
+}
+.gba-cover-wrap[data-tier="5"] { background: linear-gradient(135deg, #f03e3e, #ffd43b, #37b24d, #339af0, #ae3ec9); }
+/* One sweep of light across the cover when a gold-or-better book opens. */
+.gba-cover-wrap .gba-detail-cover { position: relative; }
+.gba-cover-wrap[data-tier="3"] .gba-detail-cover::after,
+.gba-cover-wrap[data-tier="4"] .gba-detail-cover::after,
+.gba-cover-wrap[data-tier="5"] .gba-detail-cover::after {
+    content: ''; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, .55) 50%, transparent 65%);
+    transform: translateX(-100%); animation: gba-shine 1.1s ease-out .35s 1 both;
+}
+@keyframes gba-shine { to { transform: translateX(100%); } }
+.gba-seal {
+    display: none; position: absolute; right: -9px; bottom: -9px; min-width: 38px; height: 38px;
+    padding: 0 6px; border-radius: 19px; align-items: center; justify-content: center;
+    font-weight: 800; color: #fff; background: var(--tier);
+    border: 2px solid var(--tier-2); box-shadow: 0 2px 8px rgba(0, 0, 0, .4);
+}
+.gba-cover-wrap:not([data-tier="0"]):not([data-tier="1"]) .gba-seal { display: flex; animation: gba-pop .45s ease-out both; }
+.gba-award {
+    display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding: 8px 10px;
+    border-radius: 10px; border: 1px solid var(--gr-line);
+}
+.gba-award:not([data-tier="0"]) {
+    border-color: color-mix(in srgb, var(--tier) 55%, transparent);
+    background: linear-gradient(100deg, color-mix(in srgb, var(--tier) 22%, transparent), transparent);
+}
+.gba-medal {
+    flex: none; width: 34px; height: 34px; border-radius: 50%; color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, var(--tier) 55%, var(--tier-2)); animation: gba-pop .45s ease-out both;
+}
+@keyframes gba-pop { 0% { transform: scale(.4); opacity: 0; } 70% { transform: scale(1.15); } 100% { transform: none; opacity: 1; } }
+.gba-award-title { font-weight: 700; line-height: 1.2; }
+.gba-award-count { font-size: .82rem; font-weight: 600; color: var(--gr-ink-3); }
+.gba-read-line { font-size: .78rem; color: var(--gr-muted); }
+@media (max-width: 480px) { .gba-cover-wrap .gba-detail-cover { width: 112px; } .gba-medal { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+    .gba-seal, .gba-medal, .gba-cover-wrap .gba-detail-cover::after { animation: none !important; }
+}
+
 /* Extra-info block (progress / planned) in the cover popup */
 .open-extra { padding: 2px 0; }
 .open-extra-label { font-size: 0.8rem; font-weight: 600; color: var(--gr-ink-3); margin-bottom: 4px; }
