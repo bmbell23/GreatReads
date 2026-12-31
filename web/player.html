@@ -173,6 +173,8 @@
         @media (max-width: 430px) {
             .controls { width: calc(100% + 32px); margin-left: -16px; margin-right: -16px; gap: 6px; }
         }
+        /* #526: drawn, not text characters: Apple shows those as emoji. */
+        .ch-ico { width: 28px; height: 28px; display: block; fill: currentColor; }
         /* PNG icons for search / bookmark — brightness(0) forces the glyph dark
            regardless of the source PNG's colour, so they read on the light bar. */
         .icon-png { width: 24px; height: 24px; display: block; filter: brightness(0); opacity: 0.72; }
@@ -420,11 +422,11 @@
         </div>
 
         <div class="controls">
-            <button class="icon-btn" id="prev-ch" title="Previous chapter">⏮</button>
+            <button class="icon-btn" id="prev-ch" title="Previous chapter" aria-label="Previous chapter"><svg class="ch-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2.5v14H5zM19 5v14L8.5 12z"/></svg></button>
             <button class="icon-btn" id="back30" title="Back 30s">↺<span class="skip-label">30</span></button>
             <button class="play-btn" id="play" title="Play/Pause"><img id="play-img" src="assets/play.png" alt="Play"></button>
             <button class="icon-btn" id="fwd30" title="Forward 30s">↻<span class="skip-label">30</span></button>
-            <button class="icon-btn" id="next-ch" title="Next chapter">⏭</button>
+            <button class="icon-btn" id="next-ch" title="Next chapter" aria-label="Next chapter"><svg class="ch-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 5H19v14h-2.5zM5 5v14l10.5-7z"/></svg></button>
             <!-- Absolutely positioned so they don't shift the centred group:
                  bookmark on the right, speed on the left (#265). -->
             <button class="icon-btn" id="bm-add" title="Bookmark this spot" aria-label="Bookmark this spot">
