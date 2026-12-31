@@ -97,8 +97,9 @@
            gr-offline. Live-data-only sections opt out with data-offline-hide. */
         html.gr-offline [data-offline-hide] { display: none !important; }
 
-        /* #435: Android (the GreatReads app, HomeForge) gets a slim bottom menu
-           instead of the top bar + hamburger. Desktop keeps the top bar.
+        /* #435: phones and tablets (the GreatReads apps, HomeForge) get a slim bottom
+           menu instead of the top bar + hamburger. Desktop keeps the top bar.
+           gr-android is set on iPhone/iPad too (#523); gr-ios marks what differs.
            --gr-inset-bottom is the gesture-bar height: HomeForge sets it exactly;
            otherwise env() where the WebView reports it, with an 18px floor. */
         #gr-bottom-nav { display: none; }
@@ -115,6 +116,11 @@
             -webkit-mask-image: linear-gradient(to bottom, #000 54%, rgba(0,0,0,.86) 63%, rgba(0,0,0,.5) 77%, rgba(0,0,0,.16) 90%, transparent);
             mask-image: linear-gradient(to bottom, #000 54%, rgba(0,0,0,.86) 63%, rgba(0,0,0,.5) 77%, rgba(0,0,0,.16) 90%, transparent);
         }
+        /* #523: iOS reports its insets exactly (0 in our app, which already stops above
+           the home indicator), so no 18px floor. San Francisco, as Android gets Roboto:
+           the site's font list lands on an old one there. */
+        html.gr-ios { --gr-inset-bottom: env(safe-area-inset-bottom, 0px); }
+        html.gr-ios body { font-family: -apple-system, system-ui, sans-serif; }
         html.gr-android #toast-container { margin-top: var(--gr-top); }
         html.gr-android .bookish-header,
         html.gr-android .gr-nav-backdrop { display: none !important; }
@@ -167,8 +173,14 @@
 
     {% block extra_head %}{% endblock %}
     <script>
-        // #435: tag Android before first paint so the top bar never flashes.
-        if (/Android/i.test(navigator.userAgent)) document.documentElement.classList.add('gr-android');
+        // #435: tag the device before first paint so the top bar never flashes.
+        // #523: an iPad calls itself a Mac, but no Mac has a touchscreen.
+        (function () {
+            var ua = navigator.userAgent, cl = document.documentElement.classList;
+            var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+            if (ios) cl.add('gr-ios');
+            if (ios || /Android/i.test(ua)) cl.add('gr-android');
+        })();
         // #443: exact status bar height from the app (it also pushes changes, e.g. on fold).
         try {
             var grTop = window.Android && Android.statusBarInset ? Android.statusBarInset() : 0;
@@ -270,7 +282,7 @@
     </nav>
     <!-- Tap-off backdrop for the mobile menu overlay -->
     <div class="gr-nav-backdrop" id="grNavBackdrop" onclick="closeNavMenu()" aria-hidden="true"></div>
-    <!-- #435: Android bottom menu (shown only under html.gr-android). Same links as
+    <!-- #435: phone/tablet bottom menu (shown only under html.gr-android). Same links as
          the top menu; red dots mirror its Store (news) and Settings (update /
          duplicates) badges. -->
     <nav id="gr-bottom-nav" aria-label="Main">
