@@ -2264,7 +2264,7 @@ async function grStartReadingSession() {
     let at = (reading.gr_local_at || grIsOffline()) ? local : await askServer();
     // #502: first time on paper with an ebook around, line the two up by a few chapters.
     if (at.setup && await grPaperMap(reading)) at = await askServer();
-    if (!at.ask) { _sessBegin(reading, at.percent); return; }
+    if (!at.ask) { await grKeyboardGone(); _sessBegin(reading, at.percent); return; }
 
     const total = reading.book.page_count;
     const pageEl = document.getElementById('psPage');
@@ -2274,15 +2274,27 @@ async function grStartReadingSession() {
     pageEl.value = at.page || '';
     const modalEl = document.getElementById('physStartModal');
     const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
-    document.getElementById('psForm').onsubmit = (e) => {
+    document.getElementById('psForm').onsubmit = async (e) => {
         e.preventDefault();
         const p = grReadPage(pageEl, total);
         if (p === null) return;
         modal.hide();
+        await grKeyboardGone();
         _sessBegin(reading, p / total * 100);
     };
     modalEl.addEventListener('shown.bs.modal', () => pageEl.select(), { once: true });
     modal.show();
+}
+
+// #525: iOS slides the page up to make room for its keyboard. A full-screen pop-up opened
+// before it slides back covers only part of the screen, so close the keyboard and wait.
+async function grKeyboardGone() {
+    if (document.activeElement) document.activeElement.blur();
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const covered = () => vv.offsetTop > 1 || vv.height * vv.scale < document.documentElement.clientHeight - 1;
+    for (const end = Date.now() + 800; covered() && Date.now() < end;) await new Promise(r => setTimeout(r, 50));
+    if (vv.scale === 1 && vv.offsetTop > 1) window.scrollTo(0, 0);
 }
 
 // `promise`, or `fallback` if it fails or takes longer than `ms`.
