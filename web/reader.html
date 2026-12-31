@@ -165,6 +165,9 @@
             -webkit-user-select: text;
             user-select: text;
             -webkit-touch-callout: default;
+            /* A word wider than the page (a web address, a big heading) breaks instead
+               of running onto the next page. No other line changes. (#521) */
+            overflow-wrap: break-word;
         }
         #epub-content p {
             margin-bottom: 1em;
@@ -1480,7 +1483,7 @@
         <div class="control-row">
             <div class="slider-row">
                 <input type="range" class="font-slider" id="font-slider"
-                       min="12" max="32" step="2" value="18"
+                       min="12" max="40" step="2" value="18"
                        list="font-size-ticks"
                        oninput="setFontSize(this.value)">
                 <datalist id="font-size-ticks">
@@ -1489,12 +1492,15 @@
                     <option value="20"></option><option value="22"></option>
                     <option value="24"></option><option value="26"></option>
                     <option value="28"></option><option value="30"></option>
-                    <option value="32"></option>
+                    <option value="32"></option><option value="34"></option>
+                    <option value="36"></option><option value="38"></option>
+                    <option value="40"></option>
                 </datalist>
                 <div class="slider-ticks">
                     <span>12</span><span>14</span><span>16</span><span>18</span>
                     <span>20</span><span>22</span><span>24</span><span>26</span>
-                    <span>28</span><span>30</span><span>32</span>
+                    <span>28</span><span>30</span><span>32</span><span>34</span>
+                    <span>36</span><span>38</span><span>40</span>
                 </div>
             </div>
         </div>
@@ -4525,7 +4531,7 @@
             if (fontChangeAnchor == null) {
                 fontChangeAnchor = captureReadingAnchor();
             }
-            fontSize = Math.max(12, Math.min(32, fontSize + delta));
+            fontSize = Math.max(FONT_MIN, Math.min(FONT_MAX, fontSize + delta));
             document.getElementById('font-slider').value = fontSize;
             const label = document.getElementById('font-size-label');
             if (label) label.textContent = fontSize;
@@ -4562,6 +4568,7 @@
         // Restored by calculatePages() on first paint (preserveProgress === false).
         const STATE_KEY = 'ereader.state.' + bookId;
         const FONT_KEY  = 'ereader.fontSize';
+        const FONT_MIN = 12, FONT_MAX = 40;   // same range as #font-slider (#521)
 
         function saveReadingState() {
             // #273: bail while pagination is unsettled (totalPages 0 or 1). During the
@@ -5783,7 +5790,7 @@
         function loadFontSizePref() {
             try {
                 const v = parseInt(localStorage.getItem(FONT_KEY) || '0', 10);
-                if (v >= 12 && v <= 32) return v;
+                if (v >= FONT_MIN && v <= FONT_MAX) return v;
             } catch (e) {}
             return null;
         }
