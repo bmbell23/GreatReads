@@ -1216,6 +1216,12 @@ function grOpenBookActions(book, opts = {}, keepNav = false) {
         if (book.public_rating != null) parts.push(`Public ${Number(book.public_rating).toFixed(1)}`);
         if (parts.length) rows.push(['Ratings', `★ ${parts.join(' · ')}`]);
     }
+    // Read history (#529): how many times, and when. The page's copy of the book often
+    // lacks readings[], so this shows the count at once and the dates fill in below.
+    if (book.id != null) {
+        const n = book.read_count || 0;
+        rows.push(['Read', `<span id="gbaReads" data-book="${book.id}">${n ? grTimes(n) : '…'}</span>`]);
+    }
     if (Array.isArray(opts.detailRows)) rows.push(...opts.detailRows.filter(Boolean));
 
     // Logging progress / a physical session belongs to the READING, not inventory:
@@ -1524,6 +1530,20 @@ function grOpenBookActions(book, opts = {}, keepNav = false) {
         }).catch(() => {});
     }
 
+    // Read history (#529). data-book guards against a slow answer landing on the next book.
+    if (book.id != null) {
+        const fillReads = html => {
+            const el = document.getElementById('gbaReads');
+            if (el && el.dataset.book === String(book.id)) el.innerHTML = html;
+        };
+        apiCall(`/books/${book.id}/details`, { silent: true })
+            .then(d => fillReads(grReadHistoryHtml(d.readings)))
+            .catch(() => {   // offline: use what the page has, and never claim "Not yet"
+                if (Array.isArray(book.readings) && book.readings.length) fillReads(grReadHistoryHtml(book.readings));
+                else if (!book.read_count) fillReads('—');
+            });
+    }
+
     // Reading-session summary (#77, #127): count + avg sitting length on ONE line —
     // "18 @ 17m avg." — filling the placeholder added to the details above.
     if (book.id != null && startedOrFinished) {
@@ -1701,6 +1721,31 @@ function grSortReadings(readings) {
     // so key off its est-start, else a far-future sentinel so it sorts LAST (newest read).
     const key = r => r.date_started || r.date_finished_actual || r.date_est_start || '9999-12-31';
     return [...(readings || [])].sort((a, b) => String(key(a)).localeCompare(String(key(b))));
+}
+// "Read" row of the book popup (#529): finished count, then a line per read, newest first.
+// Planned reads are left out; current and abandoned ones are listed but not counted.
+function grTimes(n) { return n === 1 ? '1 time' : `${n} times`; }
+function grReadHistoryHtml(readings) {
+    const begun = grSortReadings(readings).reverse()
+        .filter(r => r.date_started || r.date_finished_actual || r.date_dnf);
+    const done = begun.filter(r => r.date_finished_actual).length;
+    const icons = { Ebook: 'fa-tablet-alt', Audio: 'fa-headphones', Physical: 'fa-book' };
+    // Always with the year: this is history, and "Dec 31" is ambiguous a day later.
+    const day = iso => {
+        const [y, m, d] = iso.split('-').map(Number);
+        return new Date(y, m - 1, d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+    };
+    const lines = begun.map(r => {
+        const start = r.date_started, end = r.date_finished_actual || r.date_dnf;
+        let when;
+        if (!end) when = `${r.date_paused ? 'Paused' : 'Reading now'}, started ${day(start)}`;
+        else if (!start || start === end) when = day(end);
+        else when = `${day(start)} – ${day(end)}`;
+        if (!r.date_finished_actual && r.date_dnf) when += ' (did not finish)';
+        const icon = icons[r.media] ? `<i class="fas ${icons[r.media]} me-1" title="${r.media}"></i>` : '';
+        return `<div class="text-muted small fw-normal">${icon}${when}</div>`;
+    });
+    return (done ? grTimes(done) : 'Not yet') + lines.join('');
 }
 function grReadLabel(reading, index) {
     let sub;
