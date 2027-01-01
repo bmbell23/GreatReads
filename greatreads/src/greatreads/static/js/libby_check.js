@@ -786,6 +786,11 @@ function _libbyResetBorrowBtn() {
     }
     if (hold) hold.disabled = false;
 }
+// #550: button text for the engine's status trail. Its "Retrying" is the normal
+// handover from the direct download (OverDrive refuses it) to the library website.
+function libbyStepText(status) {
+    return { Requested: 'Borrowing', Routing: 'Borrowing' }[status] || 'Downloading';
+}
 async function libbyBorrow(titleId, cardId, btn) {
     const c = libbyActive; if (!c) return;
     cardId = cardId || _libbySelectedCard();
@@ -829,7 +834,7 @@ async function libbyBorrow(titleId, cardId, btn) {
             reset();
             return;
         }
-        if (btn && s && s.status) btn.innerHTML = `<span class="spinner-border spinner-border-sm me-2"></span>${s.status}…`;
+        if (btn && s && s.status) btn.innerHTML = `<span class="spinner-border spinner-border-sm me-2"></span>${libbyStepText(s.status)}…`;
         setTimeout(poll, 3000);
     };
     setTimeout(poll, 3000);
