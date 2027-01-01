@@ -1002,10 +1002,10 @@ async function libbyLoadNeeds() {
     libbyDrawNeeds();
 }
 function libbyDrawNeeds() {
+    // #554: the warnings and each library's bars, at the top of both shelves.
     const box = document.querySelector('#booksGrid .libby-needs');
-    if (box) box.innerHTML = !_lhNeeds.length ? '' : `<div class="alert alert-warning py-2 small">
-        <div class="fw-semibold mb-1"><i class="fas fa-hand me-1"></i>Needs you (${_lhNeeds.length})</div>
-        ${_lhNeeds.map(i => `<div><strong>${esc(i.title || 'A book')}</strong>: ${esc(i.text || '')}</div>`).join('')}</div>`;
+    if (box) box.innerHTML = libbyNeedsHtml() + libbyBarsHtml();
+    libbyJump();
 }
 const _lhBusy = new Set();                       // holds with a pause / resume in flight
 const _lhKey = (titleId, cardId) => `${titleId}|${cardId}`;
@@ -1018,10 +1018,8 @@ async function loadLibbyLoansHolds(kind, quiet) {
     if (!quiet) { _lhHolds = []; grid.innerHTML = `<div class="col-12 text-muted text-center py-5"><span class="spinner-border spinner-border-sm me-2"></span>Loading your ${kind}…</div>`; }
     let r;
     if (!quiet) libbyLoadNeeds();
-    // Each library's hold limit comes from the cards; show the holds without waiting for it.
-    if (kind === 'holds' && !_libbyHarvestCards) libbyLoadHarvestCards().then(() => {
-        if (shelfStatus === 'holds' && _lhHolds.length && gen === _lhGen) renderLibbyHolds();
-    });
+    // The bars come from the cards (#554); show the books without waiting for them.
+    libbyLoadHarvestCards(true).then(() => { if (shelfStatus === kind && gen === _lhGen) libbyDrawNeeds(); });
     try { r = await GreatReads.apiCall('/libby/' + kind, { silent: !!quiet }); }
     catch (e) {
         if (shelfStatus !== kind || gen !== _lhGen || quiet) return;
@@ -1033,7 +1031,8 @@ async function loadLibbyLoansHolds(kind, quiet) {
     if (kind === 'holds') { _lhHolds = items; _lhCheckedAt = r.checkedAt; if (items.length) return renderLibbyHolds(); }
     if (sc) sc.textContent = items.length ? `${items.length} ${kind === 'holds' ? (items.length === 1 ? 'hold' : 'holds') : (items.length === 1 ? 'loan' : 'loans')}` : '';
     if (!items.length) {
-        grid.innerHTML = `<div class="col-12 text-muted text-center py-5"><i class="fas ${kind === 'holds' ? 'fa-clock' : 'fa-book-open-reader'} fa-2x mb-2 d-block"></i>No ${kind} right now.</div>`;
+        grid.innerHTML = `<div class="col-12 libby-needs"></div><div class="col-12 text-muted text-center py-5"><i class="fas ${kind === 'holds' ? 'fa-clock' : 'fa-book-open-reader'} fa-2x mb-2 d-block"></i>No ${kind} right now.</div>`;
+        libbyDrawNeeds();
         return;
     }
     const count = s => items.filter(i => i.state === s).length;   // #552
@@ -1042,21 +1041,6 @@ async function loadLibbyLoansHolds(kind, quiet) {
         .filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join(' · ');
     grid.innerHTML = '<div class="col-12 libby-needs"></div>' + (sum ? `<div class="col-12 small text-muted mb-2">${sum}</div>` : '') + items.map(it => libbyLoanHoldCard(it, kind)).join('');
     libbyDrawNeeds();
-}
-// Holds used per card, tightest first: paused holds take up a slot too (#541).
-function libbyHoldSlotsHtml(holds) {
-    const used = new Map();
-    for (const h of holds) {
-        const id = String(h.cardId), u = used.get(id) || { n: 0, name: h.libraryName || '' };
-        u.n += 1; used.set(id, u);
-    }
-    const rows = [...used].map(([id, u]) => {
-        const c = _libbyCardInfo.get(id) || {};
-        const limit = c.holdLimit != null ? Number(c.holdLimit) : null;
-        return { n: u.n, limit, left: limit != null ? limit - u.n : Infinity,
-            name: c.cardLabel || c.name || u.name, expired: !!c.card_expired };
-    }).sort((x, y) => x.left - y.left);
-    return rows.map(x => `<span class="me-3 d-inline-block${x.left <= 1 ? ' text-warning fw-semibold' : ''}">${esc(x.name)} ${x.n}${x.limit != null ? ' of ' + x.limit : ''}${x.expired ? ' <span class="text-danger">(card expired)</span>' : ''}</span>`).join('');
 }
 function renderLibbyHolds() {
     const paused = _lhHolds.filter(h => h.suspended);
@@ -1072,8 +1056,7 @@ function renderLibbyHolds() {
     const checked = _lhCheckedAt ? `<div class="small text-muted">Other libraries checked ${esc(new Date(_lhCheckedAt + 'Z')
         .toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div>` : '';
     document.getElementById('booksGrid').innerHTML = `<div class="col-12 libby-needs"></div><div class="col-12 mb-2">${filters}<button class="btn btn-sm btn-outline-primary mb-1" onclick="grHoldsToWishlist(this)"
-               title="Make sure every title you have on hold is also on your Wishlist"><i class="fas fa-bookmark me-1"></i>Add all holds to Wishlist</button>
-            <div class="small text-muted mt-1"><span class="me-2">Hold slots used:</span>${libbyHoldSlotsHtml(_lhHolds)}</div>${checked}</div>`
+               title="Make sure every title you have on hold is also on your Wishlist"><i class="fas fa-bookmark me-1"></i>Add all holds to Wishlist</button>${checked}</div>`
         + show.map(it => libbyLoanHoldCard(it, 'holds')).join('');
     libbyDrawNeeds();
 }
@@ -1170,7 +1153,7 @@ function libbyLoanHoldCard(it, kind) {
             : '';
         action = dlBtn + returnBtn;
     }
-    return `<div class="col-6 col-md-4 col-lg-3 mb-3"><div class="card h-100 p-2${dupe && dupe !== 'kept' ? ' border border-warning' : ''}">
+    return `<div class="col-6 col-md-4 col-lg-3 mb-3" data-lh="${tid}|${cid}"><div class="card h-100 p-2${dupe && dupe !== 'kept' ? ' border border-warning' : ''}">
         <div class="d-flex gap-2">
             <div style="width:54px;height:81px;flex:0 0 54px;align-self:flex-start;background:var(--gr-fill-2);border-radius:4px;overflow:hidden;">${cover}</div>
             <div style="min-width:0;flex:1;"><div class="fw-semibold small text-truncate">${fmtIcon}${esc(dispTitle(it.title))}</div>
@@ -1267,6 +1250,7 @@ async function libbyReturnLoan(titleId, cardId, btn) {
     try { await GreatReads.apiCall('/libby/return', { method: 'POST', data: { title_id: titleId, card_id: cardId }, silent: true }); }
     catch (e) { showToast(libbyErrMsg(e, 'return'), 'danger'); if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-rotate-left me-1"></i>Return'; } return; }
     showToast('Returned.', 'success');
+    libbyLoadHarvestCards(true).then(libbyDrawNeeds);
     const col = btn && btn.closest('[class*="col-"]'); if (col) col.remove();
 }
 
@@ -1821,11 +1805,15 @@ async function loadLibbyBadge() {
     try { libbyUpdateBadge(await GreatReads.apiCall('/libby/status')); } catch (e) { /* silent */ }
 }
 
-function openLibby() {
+// cardId: open with that card's sign-in form ready (#554).
+function openLibby(cardId) {
     new bootstrap.Modal(document.getElementById('libbyModal')).show();
     document.getElementById('libbyRelinkMsg').innerHTML = '';
     loadLibbyStatus();
-    loadLibbyCards();
+    loadLibbyCards().then(() => {
+        const b = cardId && [...document.querySelectorAll('#libbyCards [data-card]')].find(x => x.dataset.card === String(cardId));
+        if (b) { b.click(); b.closest('.list-group-item').scrollIntoView({ block: 'center' }); }
+    });
     abLinkPoll();   // #191 reflect current audiobook-link state (and resume polling if active)
 }
 
@@ -1932,7 +1920,7 @@ async function loadLibbyCards() {
             <div class="d-flex justify-content-between align-items-center">
                 <div>${label}${counts}</div>
                 <div class="d-flex align-items-center gap-2">${cred}
-                    <button class="btn btn-sm btn-outline-secondary py-0" onclick="libbyToggleCredForm(${idx}, '${key}', '${cardId}', '${site}')">${(c.card_expired || authErr) ? 'Update card' : (c.hasCredentials ? 'Update' : 'Add sign-in')}</button>
+                    <button class="btn btn-sm btn-outline-secondary py-0" data-card="${cardId}" onclick="libbyToggleCredForm(${idx}, '${key}', '${cardId}', '${site}')">${(c.card_expired || authErr) ? 'Update card' : (c.hasCredentials ? 'Update' : 'Add sign-in')}</button>
                 </div>
             </div>
             <div id="lcred-${idx}" class="mt-2" style="display:none;"></div>
@@ -1974,6 +1962,7 @@ async function libbySaveCreds(idx, key, cardId, websiteId) {
     if (!(relink && relink.checked && websiteId)) {
         showToast('Credentials saved for this card.', 'success');
         loadLibbyCards();
+        if (shelfStatus === 'holds' || shelfStatus === 'loans') loadLibbyLoansHolds(shelfStatus, true);
         return;
     }
     // #339: re-sign the Libby card itself, so borrows use the new number too.
@@ -2003,6 +1992,7 @@ async function libbySaveCreds(idx, key, cardId, websiteId) {
     }
     loadLibbyCards();
     if (typeof _libbyHarvestCards !== 'undefined') _libbyHarvestCards = null;   // pickers re-read card status
+    if (shelfStatus === 'holds' || shelfStatus === 'loans') loadLibbyLoansHolds(shelfStatus, true);   // and the bars (#554)
 }
 
 async function libbyRelink() {
@@ -2352,4 +2342,5 @@ function mergeFromImport(bookId, dupId) {
     mergePick('B', bookId);  // remove = the fresh import
 }
 </script>
+<script src="{{ url_for('static', path='/js/libby_bars.js') }}?v={{ asset_ver }}"></script>
 {% endblock %}

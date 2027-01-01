@@ -47,8 +47,12 @@ def shelf(phone):  # noqa: F811
     page.route("**/api/libby/**", libby.handle)
     page.goto(page.url.replace("/journal", "/books"), wait_until="domcontentloaded")
     page.evaluate("setStatus('holds')")
-    page.wait_for_selector("text=Boston 2 of 3")
+    page.locator(".libby-bar[data-card='10']").wait_for()
     return page, libby
+
+
+def bar(page, cid):
+    return " ".join(page.inner_text(f".libby-bar[data-card='{cid}']").split())
 
 
 def card(page, title):
@@ -58,7 +62,8 @@ def card(page, title):
 def test_resume_and_pause_from_the_card(shelf):
     page, libby = shelf
     assert page.text_content("#shelfCount") == "4 holds · 2 paused"
-    assert "Pueblo 2 of 10 (card expired)" in page.inner_text("#booksGrid")
+    assert bar(page, "10").startswith("Boston") and "Holds 2 of 3 1 free" in bar(page, "10")
+    assert "Card expired" in bar(page, "20") and "Holds 2 of 10 8 free" in bar(page, "20")
     assert card(page, "Emma").get_by_text("Pause hold").count() == 0      # ready: borrow it instead
 
     card(page, "Redwall").get_by_text("Resume hold").click()
@@ -96,7 +101,7 @@ def test_a_cancelled_hold_stays_gone(shelf):
     page, libby = shelf
     page.on("dialog", lambda d: d.accept())
     card(page, "Destiny").get_by_text("Cancel hold").click()
-    page.wait_for_selector("text=Boston 1 of 3")
+    page.locator(".libby-bar[data-card='10']", has_text="Holds 1 of 3").wait_for()
     assert card(page, "Destiny").count() == 0
     assert libby.calls == [("cancel", "2", "10")]
 
