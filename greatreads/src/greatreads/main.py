@@ -236,6 +236,13 @@ def _wishlist_acquire():
         db.close()
 
 
+def _hold_watch():
+    """Scheduled look for a better library for each Libby hold (#544). Wakes every half
+    hour but only checks once CHECK_HOURS have passed, so restarts don't repeat it."""
+    from .services.hold_watch_service import run_check
+    return run_check()
+
+
 def _align_refresh():
     """Scheduled sweep (#266): rebuild the dense ebook↔audiobook chapter-alignment
     maps for every dual-format book whose ebook chapter list has been uploaded (i.e.
@@ -364,6 +371,15 @@ async def lifespan(app: FastAPI):
             id="wishlist_acquire",
             replace_existing=True,
             next_run_time=datetime.now() + timedelta(minutes=7),
+            coalesce=True,
+            max_instances=1,
+        )
+        scheduler.add_job(
+            tracked("hold_watch", _hold_watch, quiet=True),
+            IntervalTrigger(minutes=30),
+            id="hold_watch",
+            replace_existing=True,
+            next_run_time=datetime.now() + timedelta(minutes=9),
             coalesce=True,
             max_instances=1,
         )

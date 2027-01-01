@@ -859,8 +859,27 @@ async def libby_loans(request: Request, current_user: User = Depends(get_current
 
 
 @router.get("/holds")
-async def libby_holds(request: Request, current_user: User = Depends(get_current_user)):
-    return await _engine_get("/api/holds", params=dict(request.query_params))
+async def libby_holds(request: Request, current_user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    """Holds, each with the formats GreatReads owns and any better library found by the
+    background check (#544)."""
+    resp = await _engine_get("/api/holds", params=dict(request.query_params))
+    if resp.status_code >= 400:
+        return resp
+    try:
+        from ..services import hold_watch_service as hw
+        data = _json_body(resp)
+        state, index = hw.load_state(db), _build_owned_index(db)
+        for h in data.get("holds") or []:
+            m = _match_owned(h.get("title") or "", h.get("author") or "", index) or {}
+            h["owned"] = [f for f, col in (("ebook", "owned_ebook"), ("audiobook", "owned_audio"),
+                                           ("physical", "owned_physical")) if m.get(col)]
+            h["better"] = None if h.get("isAvailable") else state["finds"].get(hw.key(h))
+        data["checkedAt"] = state["at"]
+        return JSONResponse(data)
+    except Exception as exc:   # the extras must never cost him the holds themselves
+        logger.warning("libby holds: couldn't add ownership / better libraries: %s", exc)
+        return resp
 
 
 class TitleCardRequest(BaseModel):
