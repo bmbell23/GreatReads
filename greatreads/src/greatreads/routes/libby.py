@@ -856,7 +856,7 @@ def libby_needs_you(current_user: User = Depends(get_current_user), db: Session 
     """Loans, holds and cards waiting for a person, from the last auto-fulfill pass (#403)."""
     from ..services.libby_autofulfill_service import _get_json
     from ..services.loan_reconcile_service import SETTING_NEEDS
-    return {"items": [{"title": i.get("title"), "text": i.get("text")}
+    return {"items": [{"key": i.get("key"), "title": i.get("title"), "text": i.get("text")}
                       for i in _get_json(db, SETTING_NEEDS, {}).get("items") or []]}
 
 
@@ -877,13 +877,18 @@ async def libby_holds(request: Request, current_user: User = Depends(get_current
         return resp
     try:
         from ..services import hold_watch_service as hw
+        from ..services.loan_reconcile_service import _owned
         data = _json_body(resp)
         state, index = hw.load_state(db), _build_owned_index(db)
         for h in data.get("holds") or []:
             m = _match_owned(h.get("title") or "", h.get("author") or "", index) or {}
             h["owned"] = [f for f, col in (("ebook", "owned_ebook"), ("audiobook", "owned_audio"),
                                            ("physical", "owned_physical")) if m.get(col)]
-            h["better"] = None if h.get("isAvailable") else state["finds"].get(hw.key(h))
+            # #548: a hold on a format he has. "yes" = this very title, "maybe" = a near match.
+            fmt = h.get("holdType") or "ebook"
+            h["dupe"] = (_owned(db, h.get("title") or "", h.get("author") or "", fmt) or "maybe") \
+                if fmt in h["owned"] else None
+            h["better"] = None if h.get("isAvailable") or h["dupe"] == "yes" else state["finds"].get(hw.key(h))
         data["checkedAt"] = state["at"]
         return JSONResponse(data)
     except Exception as exc:   # the extras must never cost him the holds themselves

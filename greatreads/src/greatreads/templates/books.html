@@ -991,7 +991,7 @@ let _lhHolds = [], _lhFilter = null, _lhGen = 0, _lhCheckedAt = null;
 // Holds filters (#541, #544). "Already have" means in the format that's on hold.
 const _LH_FILTERS = {
     better: { label: 'Better library', icon: 'fa-forward', color: 'success', test: h => !!h.better },
-    owned: { label: 'Already have', icon: 'fa-check', color: 'info', test: h => (h.owned || []).includes(h.holdType) },
+    owned: { label: 'Already have', icon: 'fa-triangle-exclamation', color: 'warning', test: h => !!h.dupe },
     paused: { label: 'Paused', icon: 'fa-pause', color: 'warning', test: h => h.suspended },
 };
 // What the background pass couldn't fix by itself (#403): shown above the holds and loans.
@@ -1113,17 +1113,20 @@ function libbyLoanHoldCard(it, kind) {
         ? '<i class="fas fa-headphones me-1" style="color:#FF6600;"></i>'
         : '<i class="fas fa-book me-1" style="color:var(--gr-link);"></i>';
     let meta, action;
+    const dupe = kind === 'holds' ? it.dupe : null;   // #548: on hold in a format he has
     if (kind === 'holds') {
         const wait = it.isAvailable ? '<span class="text-success fw-semibold">Ready to borrow</span>'
             : `${it.holdPosition != null ? `#${it.holdPosition}${it.holdsCount ? ' of ' + it.holdsCount : ''}` : ''}${it.estimatedWaitDays != null ? ` · ${esc(libbyWaitText(it.estimatedWaitDays))}` : ''}${it.suspended ? ' · <span class="text-warning fw-semibold">Paused</span>' : ''}`;
-        const have = (it.owned || []).length   // #544
+        const have = dupe   // #548
+            ? `<div class="small text-warning fw-semibold"><i class="fas fa-triangle-exclamation me-1"></i>${dupe === 'yes' ? 'You already have' : 'You may already have'} this ${isAudio ? 'audiobook' : 'ebook'}</div>`
+            : (it.owned || []).length   // #544
             ? `<div class="small text-success"><i class="fas fa-check me-1"></i>In library: ${it.owned.join(', ')}</div>` : '';
         meta = `<div class="small text-muted text-truncate">${lib}</div><div class="small">${wait}</div>${have}${it.placedDate ? `<div class="small text-muted">Placed ${esc(String(it.placedDate).slice(0, 10))}</div>` : ''}`;
         // Ready holds get a Borrow button: ebooks (#203) claim on the hold's OWN
         // card then ride the acsm pipeline (download → confirm import → return);
         // audiobooks (#217) ride the #191 borrow+harvest flow (chip borrow, MP3
         // harvest into Audiobookshelf, auto-return — no website creds involved).
-        const cancelBtn = `<button class="btn btn-sm btn-outline-danger w-100 mt-1" onclick="libbyCancelHold('${tid}','${cid}',this)"><i class="fas fa-xmark me-1"></i>Cancel hold</button>`;
+        const cancelBtn = `<button class="btn btn-sm ${dupe === 'yes' ? 'btn-danger' : 'btn-outline-danger'} w-100 mt-1" onclick="libbyCancelHold('${tid}','${cid}',this)"><i class="fas fa-xmark me-1"></i>Cancel hold</button>`;
         const borrowBtn = isAudio
             ? `<button class="btn btn-sm btn-success w-100 mt-1" data-title="${esc(it.title || '')}"
                    onclick="libbyBorrowHoldAudio('${tid}','${cid}',this)"><i class="fas fa-headphones me-1"></i>Borrow &amp; Download</button>`
@@ -1141,7 +1144,8 @@ function libbyLoanHoldCard(it, kind) {
         const pauseBtn = `<button class="btn btn-sm ${it.suspended ? 'btn-primary' : 'btn-outline-secondary'} w-100 mt-1"${busy ? ' disabled' : ''}
             onclick="libbySetHoldPaused('${tid}','${cid}',${!it.suspended})">${busy ? '<span class="spinner-border spinner-border-sm me-1"></span>Working…'
             : it.suspended ? '<i class="fas fa-play me-1"></i>Resume hold' : '<i class="fas fa-pause me-1"></i>Pause hold'}</button>`;
-        action = it.isAvailable ? borrowBtn + cancelBtn : pauseBtn + moveBtn + cancelBtn;
+        action = dupe === 'yes' ? cancelBtn + (it.isAvailable ? '' : pauseBtn)
+            : it.isAvailable ? borrowBtn + cancelBtn : pauseBtn + moveBtn + cancelBtn;
     } else {
         const due = it.expireDate || it.dueDate || it.expires;
         const left = (it.daysLeft != null) ? `${it.daysLeft} day${it.daysLeft === 1 ? '' : 's'} left` : (due ? `Due ${esc(String(due).slice(0, 10))}` : '');
@@ -1156,7 +1160,7 @@ function libbyLoanHoldCard(it, kind) {
             : '';
         action = dlBtn + returnBtn;
     }
-    return `<div class="col-6 col-md-4 col-lg-3 mb-3"><div class="card h-100 p-2">
+    return `<div class="col-6 col-md-4 col-lg-3 mb-3"><div class="card h-100 p-2${dupe ? ' border border-warning' : ''}">
         <div class="d-flex gap-2">
             <div style="width:54px;height:81px;flex:0 0 54px;align-self:flex-start;background:var(--gr-fill-2);border-radius:4px;overflow:hidden;">${cover}</div>
             <div style="min-width:0;flex:1;"><div class="fw-semibold small text-truncate">${fmtIcon}${esc(dispTitle(it.title))}</div>
@@ -1210,6 +1214,7 @@ async function libbyCancelHold(titleId, cardId, btn) {
     catch (e) { showToast(libbyErrMsg(e, 'cancel'), 'danger'); if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-xmark me-1"></i>Cancel hold'; } return; }
     showToast('Hold cancelled.', 'success');
     _lhHolds = _lhHolds.filter(h => _lhKey(h.id, h.cardId) !== _lhKey(titleId, cardId));
+    _lhNeeds = _lhNeeds.filter(i => i.key !== 'dupe:' + _lhKey(titleId, cardId));
     if (shelfStatus === 'holds') loadLibbyLoansHolds('holds', true);
     const col = btn && btn.closest('[class*="col-"]'); if (col) col.remove();
 }

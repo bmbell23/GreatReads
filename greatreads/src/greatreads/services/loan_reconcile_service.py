@@ -178,6 +178,15 @@ def find_problems(db, pending: list, stuck: list, holds: list, cards: dict) -> l
     for h in holds:
         by_card.setdefault(str(h.get("cardId")), []).append(h)
     fails = af._get_json(db, af.SETTING_FAILS, {})
+    dupes = set()
+    for h in holds:   # waiting for a book he already has in that format (#548)
+        fmt = h.get("holdType") or "ebook"
+        if _owned(db, h.get("title") or "", h.get("author") or "", fmt) == "yes":
+            k = _key(h.get("id"), h.get("cardId"))
+            dupes.add(k)
+            add(f"dupe:{k}", h.get("title"),
+                f"You already have the {fmt}, so your hold at {name(h.get('cardId'))} is wasting a slot. "
+                "Cancel it on the Holds page.")
     for cid, mine in by_card.items():
         why = _card_problem(cards.get(cid))
         ebooks = [h for h in mine if (h.get("holdType") or "ebook") == "ebook"]
@@ -191,6 +200,8 @@ def find_problems(db, pending: list, stuck: list, holds: list, cards: dict) -> l
             if not h.get("isAvailable"):
                 continue
             k = _key(h.get("id"), h.get("cardId"))
+            if k in dupes:
+                continue
             if h.get("holdType") == "audiobook":
                 add(f"audio:{k}", h.get("title"),
                     f"The audiobook is ready at {name(cid)}. "
