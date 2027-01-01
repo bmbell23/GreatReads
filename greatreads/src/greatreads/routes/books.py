@@ -664,6 +664,10 @@ async def update_book(
         raise HTTPException(status_code=404, detail="Book not found")
 
     update_data = book.model_dump(exclude_unset=True, exclude={'tags'})
+    # The edit form sends every field, so only a CHANGED count is one he typed (#558).
+    # Clearing it lets the next sync fill it from the ebook again.
+    if "word_count" in update_data and update_data["word_count"] != db_book.word_count:
+        db_book.word_count_source = "typed" if update_data["word_count"] else None
     for field, value in update_data.items():
         setattr(db_book, field, value)
 
@@ -814,12 +818,16 @@ async def merge_books(
     #    The UI sends chosen values as JSON, so date_published arrives as a string —
     #    coerce it to a Python date or the SQLite Date column rejects it on flush.
     from ..services.import_service import _coerce_date, _split_author
+    old_count = survivor.word_count
     for f in _MERGE_SCALARS:
         if f in chosen:
             val = _coerce_date(chosen[f]) if f == "date_published" else chosen[f]
             setattr(survivor, f, val)
         elif getattr(survivor, f, None) in (None, "", 0) and getattr(loser, f, None) not in (None, "", 0):
             setattr(survivor, f, getattr(loser, f))
+    if survivor.word_count != old_count:   # the count's source travels with it (#558)
+        survivor.word_count_source = (
+            loser.word_count_source if survivor.word_count == loser.word_count else "typed")
 
     # 3b) Keep contributors in step with the scalars (#290): if step 3 just adopted the
     #     loser's narrator, mirror it into book_contributors too, or the merged book has

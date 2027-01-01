@@ -57,6 +57,7 @@ def _ensure_columns():
             "description": "TEXT",       # synopsis (#149)
             "public_rating": "REAL",     # community rating, separate from user ratings (#149)
             "audio_duration_seconds": "INTEGER",   # audiobook length from ABS (#213)
+            "word_count_source": "VARCHAR",        # ebook / audio / typed (#558)
         },
     }
     insp = inspect(engine)
@@ -69,6 +70,18 @@ def _ensure_columns():
             for name, coltype in cols.items():
                 if name not in have:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {coltype}"))
+                    if (table, name) == ("books", "word_count_source"):
+                        _keep_known_good_word_counts(conn)
+
+
+def _keep_known_good_word_counts(conn):
+    """Once, when the column is added (#558): two books whose linked ebook isn't the same
+    text, so its count must not replace theirs. Calibre's "Little Women" file is Part One
+    only, and "Magician: Apprentice" is linked to the combined "Magician"."""
+    from sqlalchemy import text
+    for book_id, title in ((2038, "Little Women"), (733, "Magician: Apprentice")):
+        conn.execute(text("UPDATE books SET word_count_source = 'typed' "
+                          "WHERE id = :i AND title = :t"), {"i": book_id, "t": title})
 
 
 def drop_tables():
