@@ -38,3 +38,19 @@ def test_award_counts_finished_reads_only(db, phone):  # noqa: F811
     page.wait_for_selector(".gba-unread")
     assert page.get_attribute("#gbaCover", "data-tier") == "0"
     assert page.errors == []
+
+
+def test_award_colours_match_the_library_badges(phone):  # noqa: F811
+    """#537: one palette, so the popup award and the xN cover badge can't drift apart."""
+    page = phone[0]()
+    pairs = page.evaluate("""() => [1, 2, 3, 4, 5, 6, 9].map(n => {
+        const box = document.createElement('div'), tier = Math.min(n, 6);
+        box.innerHTML = `<span class="read-count-badge read-count-${n}"></span>
+            <div class="gba-award" data-tier="${tier}"><span class="gba-medal"></span></div>`;
+        document.body.append(box);
+        const bg = s => getComputedStyle(box.querySelector(s)).backgroundImage.replace(/ \d+%/g, '');
+        return [n, bg('.read-count-badge'), bg('.gba-medal')];
+    })""")
+    for n, badge, medal in pairs:
+        assert "gradient" in badge and badge == medal, n
+    assert len({badge for _, badge, _ in pairs}) == 6   # 6 and up share the last one
