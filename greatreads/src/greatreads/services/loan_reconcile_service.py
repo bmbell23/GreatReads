@@ -371,7 +371,7 @@ def find_problems(db, pending: list, stuck: list, holds: list, cards: dict, late
         if why and (ebooks or "login saved" not in why):
             n = len(mine)
             add(f"card:{cid}:{why}", name(cid),
-                f"{why[0].upper()}{why[1:]}, and {n} hold{' is' if n == 1 else 's are'} waiting on it. Fix it in the Libby panel.")
+                f"{why[0].upper()}{why[1:]}, and {n} hold{' is' if n == 1 else 's are'} waiting on it. Tap this on the Holds page to fix it.")
             continue
         for h in mine:
             if not h.get("isAvailable"):

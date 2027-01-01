@@ -232,7 +232,7 @@ def test_holds_that_wait_for_him(engine):
                     hold("4", "10", "Waiting", holdType="audiobook")]
     engine.run()
     card_text, audio = engine.needs()
-    assert card_text == "The card has expired, and 2 holds are waiting on it. Fix it in the Libby panel."
+    assert card_text == "The card has expired, and 2 holds are waiting on it. Tap this on the Holds page to fix it."
     assert "audiobook is ready at Ohio" in audio
     for _ in range(3):
         engine.run(hours=50)
