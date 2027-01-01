@@ -1019,7 +1019,7 @@ async function loadLibbyLoansHolds(kind, quiet) {
     let r;
     if (!quiet) libbyLoadNeeds();
     // The bars come from the cards (#554); show the books without waiting for them.
-    libbyLoadHarvestCards(true).then(() => { if (shelfStatus === kind && gen === _lhGen) libbyDrawNeeds(); });
+    const cardsIn = libbyLoadHarvestCards(true).then(() => { if (shelfStatus === kind && gen === _lhGen) libbyDrawNeeds(); });
     try { r = await GreatReads.apiCall('/libby/' + kind, { silent: !!quiet }); }
     catch (e) {
         if (shelfStatus !== kind || gen !== _lhGen || quiet) return;
@@ -1028,6 +1028,10 @@ async function loadLibbyLoansHolds(kind, quiet) {
     }
     if (shelfStatus !== kind || gen !== _lhGen) return;
     const items = (r && r[kind]) || [];
+    if (kind === 'loans' && items.some(i => i.loanType === 'audiobook' && i.state === 'not_here')) {
+        await cardsIn;      // #556: which button it gets depends on what its card can do
+        if (shelfStatus !== kind || gen !== _lhGen) return;
+    }
     if (kind === 'holds') { _lhHolds = items; _lhCheckedAt = r.checkedAt; if (items.length) return renderLibbyHolds(); }
     if (sc) sc.textContent = items.length ? `${items.length} ${kind === 'holds' ? (items.length === 1 ? 'hold' : 'holds') : (items.length === 1 ? 'loan' : 'loans')}` : '';
     if (!items.length) {
@@ -1037,7 +1041,8 @@ async function loadLibbyLoansHolds(kind, quiet) {
     }
     const count = s => items.filter(i => i.state === s).length;   // #552
     const sum = kind !== 'loans' ? '' : [[count('returning'), 'in your library, going back by themselves'],
-        [count('importing'), 'still importing'], [count('not_here'), 'not downloaded']]
+        [count('downloading'), 'downloading'], [count('importing'), 'still importing'],
+        [count('not_here') + count('blocked'), 'not downloaded']]
         .filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join(' · ');
     grid.innerHTML = '<div class="col-12 libby-needs"></div>' + (sum ? `<div class="col-12 small text-muted mb-2">${sum}</div>` : '') + items.map(it => libbyLoanHoldCard(it, kind)).join('');
     libbyDrawNeeds();
@@ -1141,13 +1146,23 @@ function libbyLoanHoldCard(it, kind) {
         const next = it.state === 'returning'
             ? `<div class="small text-success"><i class="fas fa-check me-1"></i>In your library. Goes back by itself ${back > new Date() ? esc(back.toLocaleDateString([], { month: 'short', day: 'numeric' })) : 'soon'}.</div>`
             : it.state === 'importing' ? '<div class="small text-muted"><i class="fas fa-hourglass-half me-1"></i>Importing into your library…</div>'
+            : it.state === 'downloading' ? '<div class="small text-muted"><span class="spinner-border spinner-border-sm me-1"></span>Downloading…</div>'
+            : it.state === 'blocked' ? '<div class="small text-warning"><i class="fas fa-triangle-exclamation me-1"></i>Can’t import: Calibre has an empty record for this book. Once that record is deleted, it downloads by itself.</div>'
             : it.state === 'not_here' ? '<div class="small text-warning"><i class="fas fa-triangle-exclamation me-1"></i>Not downloaded</div>' : '';
         meta = `<div class="small text-muted text-truncate">${lib}</div><div class="small">${esc(left)}</div>${next}`;
         const returnBtn = `<button class="btn btn-sm btn-outline-secondary w-100 mt-1" onclick="libbyReturnLoan('${tid}','${cid}',this)"><i class="fas fa-rotate-left me-1"></i>Return</button>`;
         // #189: an ebook loan that was borrowed but not downloaded (e.g. missing
         // website creds at borrow time) can be (re)downloaded here once creds are
         // fixed — the pipeline imports it, then it can be returned.
-        const dlBtn = (!isAudio && it.downloadEligible && it.state !== 'returning')
+        // #556: an audiobook retries here if its card can download them, else another library can.
+        const dlBtn = ['returning', 'downloading', 'blocked'].includes(it.state) ? ''
+            : isAudio ? (it.state !== 'not_here' ? '' : libbyCanHarvest(it.cardId)
+                ? `<button class="btn btn-sm btn-primary w-100 mt-1" data-title="${esc(it.title || '')}"
+                   onclick="libbyDownloadLoanAudio('${tid}','${cid}',this)"><i class="fas fa-cloud-arrow-down me-1"></i>Download</button>`
+                : `<div class="small text-muted">This card can’t download audiobooks here.</div>
+                   <button class="btn btn-sm btn-primary w-100 mt-1" data-title="${esc(it.title || '')}" data-author="${esc(it.author || '')}"
+                   onclick="grCheckLibby(encodeURIComponent(this.dataset.title),encodeURIComponent(this.dataset.author))"><i class="fas fa-right-left me-1"></i>Get it from another library</button>`)
+            : it.downloadEligible
             ? `<button class="btn btn-sm btn-primary w-100 mt-1" data-title="${esc(it.title || '')}"
                    onclick="libbyDownloadLoan('${tid}','${cid}',this)"><i class="fas fa-cloud-arrow-down me-1"></i>Download</button>`
             : '';
@@ -1184,7 +1199,7 @@ async function libbyBorrowHoldAudio(titleId, cardId, btn) {
     try {
         r = await GreatReads.apiCall('/libby/audiobook/download', { method: 'POST', data: {
             title_id: titleId, card_id: cardId, title: (btn && btn.dataset.title) || '',
-            borrow: true, return_after: true,
+            borrow: true,
         }, silent: true });
     } catch (e) {
         showToast(libbyErrMsg(e, 'borrow'), 'danger');
@@ -1196,7 +1211,7 @@ async function libbyBorrowHoldAudio(titleId, cardId, btn) {
         if (btn) btn.innerHTML = '<i class="fas fa-clock me-1"></i>Queued';
         return;
     }
-    showToast('Borrowing + downloading the audiobook in the background (several minutes) — Audiobookshelf picks it up, then the loan returns itself.', 'success');
+    showToast('Borrowing + downloading the audiobook in the background (several minutes) — Audiobookshelf picks it up, and the loan goes back by itself in a few days.', 'success');
     loadLibbyLoansHolds('holds');
     loadLibbyBadge();
 }
@@ -1211,6 +1226,18 @@ async function libbyCancelHold(titleId, cardId, btn) {
     if (shelfStatus === 'holds') loadLibbyLoansHolds('holds', true);
     const col = btn && btn.closest('[class*="col-"]'); if (col) col.remove();
 }
+// #556: download an audiobook that is already on loan.
+async function libbyDownloadLoanAudio(titleId, cardId, btn) {
+    btn.disabled = true;
+    let r;
+    try {
+        r = await GreatReads.apiCall('/libby/audiobook/download', { method: 'POST', silent: true,
+            data: { title_id: titleId, card_id: cardId, title: btn.dataset.title, borrow: false } });
+    } catch (e) { showToast(libbyErrMsg(e, 'download'), 'danger'); btn.disabled = false; return; }
+    showToast(r && r.queued ? `${libbyQueuedText(r)}. It downloads by itself when it's next.`
+        : 'Downloading the audiobook in the background (several minutes). The loan goes back by itself in a few days.', 'info');
+    if (shelfStatus === 'loans') loadLibbyLoansHolds('loans', true);
+}
 // #189: (re)download an existing ebook loan into the library — for a loan that
 // borrowed but couldn't download at the time (e.g. missing card creds). Reuses the
 // async download + confirm→return pipeline (borrow is a no-op since the loan exists).
@@ -1219,7 +1246,7 @@ async function libbyDownloadLoan(titleId, cardId, btn) {
     let reqId;
     try {
         // download-async finds the EXISTING loan (no re-borrow), pulls the .acsm,
-        // and returns the loan after — the watcher imports it into GreatReads.
+        // and the watcher imports it. The loan goes back by itself days later (#556).
         const r = await GreatReads.apiCall('/libby/download-async', { method: 'POST', silent: true,
             data: { title_id: titleId, card_id: cardId, title: (btn && btn.dataset.title) || '' } });
         reqId = r && r.request_id;
@@ -1228,7 +1255,7 @@ async function libbyDownloadLoan(titleId, cardId, btn) {
         if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-cloud-arrow-down me-1"></i>Download'; }
         return;
     }
-    showToast('Downloading in the background (up to a few minutes) — it imports into GreatReads, then the loan is returned.', 'info');
+    showToast('Downloading in the background (up to a few minutes) — it imports into GreatReads, and the loan goes back by itself in a few days.', 'info');
     if (!reqId) return;
     const started = Date.now();
     const poll = async () => {

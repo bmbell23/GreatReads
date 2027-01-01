@@ -30,6 +30,7 @@ import logging
 import os
 import re
 import time
+from datetime import datetime
 
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
@@ -363,8 +364,12 @@ async def libby_download(
         "card_id": payload.card_id,
         "title": payload.title or "",
         "request_id": payload.request_id or "",
+        "no_return": True,
     }
+    started = datetime.utcnow()
     resp = await _engine_post("/api/download", body, timeout=_DOWNLOAD_TIMEOUT)
+    if resp.status_code < 400 and _json_body(resp).get("success"):
+        await _track_loan(payload.title_id, payload.card_id, payload.title or "", started)
     try:
         from ..services.event_log_service import log_event
         ok = resp.status_code < 400
@@ -374,6 +379,31 @@ async def libby_download(
     except Exception:
         pass
     return resp
+
+
+async def _track_loan(title_id: str, card_id: str, title: str, since: datetime, landed: bool = False) -> None:
+    """Queue a downloaded loan to go back once it's in the library and old enough (#556).
+    Libby says which card it is really on: a library with two cards may lend on the other one.
+    Never raises; a loan missed here is adopted by the reconcile pass."""
+    from ..database import SessionLocal
+    from ..services.libby_autofulfill_service import enqueue_borrowed
+
+    def _save(loan):
+        db = SessionLocal()
+        try:
+            enqueue_borrowed(db, title_id=title_id, card_id=str(loan.get("cardId") or card_id),
+                             title=loan.get("title") or title, author=loan.get("author") or "",
+                             borrowed_at=since, landed=landed)
+        finally:
+            db.close()
+    try:
+        resp = await _engine_get("/api/loans")
+        mine = [l for l in _json_body(resp).get("loans") or [] if str(l.get("id")) == str(title_id)]
+        loan = next((l for l in mine if str(l.get("cardId")) == str(card_id)), mine[0] if mine else None)
+        if loan:      # without its author and card, the wrong import could count as this one
+            await asyncio.to_thread(_save, loan)
+    except Exception as exc:
+        logger.warning("couldn't queue the return of %s: %s", title or title_id, exc)
 
 
 class BorrowRequest(BaseModel):
@@ -465,7 +495,6 @@ class AudiobookDownloadRequest(BaseModel):
     card_id: str | None = None
     title: str | None = ""
     borrow: bool = False
-    return_after: bool = False
 
 
 class AudiobookManualBorrowRequest(BaseModel):
@@ -526,8 +555,7 @@ async def libby_audiobook_download(
     if payload.borrow and not payload.card_id:
         raise HTTPException(status_code=400, detail="card_id is required to borrow.")
     job = {"title_id": str(payload.title_id), "card_id": payload.card_id or "",
-           "title": payload.title or "", "borrow": bool(payload.borrow),
-           "return_after": bool(payload.return_after)}
+           "title": payload.title or "", "borrow": bool(payload.borrow)}
     now = await audiobook_engine_status()
     if now and now.get("active") and str(now.get("title_id") or "") == job["title_id"]:
         audiobook_started(job)      # already downloading: never queue it for a second borrow
@@ -597,7 +625,7 @@ def audiobook_started(job: dict) -> None:
     log_event("libby", "audiobook_download_start", level="info", title=job["title"],
               detail={"title_id": tid, "manual": True,
                       "borrowed": job["borrow"], "card_id": job["card_id"]})
-    _watch_audiobook_download(tid, job["title"], job["borrow"], job["return_after"], job["card_id"])
+    _watch_audiobook_download(tid, job["title"], job["borrow"], job["card_id"])
 
 
 async def launch_audiobook(job: dict) -> tuple[str, JSONResponse]:
@@ -610,7 +638,7 @@ async def launch_audiobook(job: dict) -> tuple[str, JSONResponse]:
         "title_id": job["title_id"],
         "card_id": job["card_id"],
         "borrow": job["borrow"],
-        "return_after": job["return_after"],
+        "return_after": False,      # the return queue does it, after the minimum loan age (#556)
     }, timeout=45.0)
     if resp.status_code == 502:
         return "unreachable", resp
@@ -630,7 +658,7 @@ _AUDIOBOOK_POLL_SECONDS = 10.0
 _AUDIOBOOK_MAX_WATCH_SECONDS = 90 * 60
 
 
-def _watch_audiobook_download(title_id: str, title: str, borrowed: bool, return_after: bool,
+def _watch_audiobook_download(title_id: str, title: str, borrowed: bool,
                               card_id: str = "") -> None:
     """Follow an audiobook harvest to its TERMINAL state and log what really happened (#238).
 
@@ -641,6 +669,7 @@ def _watch_audiobook_download(title_id: str, title: str, borrowed: bool, return_
     of being silently recorded as a success.
     """
     audio_watchers[title_id] = title
+    started = datetime.utcnow()
 
     async def _run():
         deadline = time.time() + _AUDIOBOOK_MAX_WATCH_SECONDS
@@ -676,12 +705,14 @@ def _watch_audiobook_download(title_id: str, title: str, borrowed: bool, return_
                                       "bytes": st.get("bytes"),
                                       "folder": st.get("folder"),
                                       "message": str(st.get("message") or "")[:300]})
+                    if card_id:
+                        # "done" means every part is on disk.
+                        await _track_loan(title_id, card_id, title, started, landed=True)
                 else:
                     # The loan is deliberately NOT auto-returned on failure: the
                     # fallback harvest (AnyLibro) needs it still checked out. But
                     # it must not be silently orphaned either (#238) — say so.
-                    loan_state = ("still checked out" if (borrowed and not return_after)
-                                  else "not borrowed by this run")
+                    loan_state = "still checked out" if borrowed else "not borrowed by this run"
                     log_event("libby", "audiobook_download_failed", level="error", title=title,
                               detail={"title_id": title_id, "manual": True,
                                       "phase": str(st.get("phase") or ""),
@@ -692,8 +723,7 @@ def _watch_audiobook_download(title_id: str, title: str, borrowed: bool, return_
 
             log_event("libby", "audiobook_download_failed", level="error", title=title,
                       detail={"title_id": title_id, "manual": True, "phase": "timeout",
-                              "loan": ("still checked out" if (borrowed and not return_after)
-                                       else "not borrowed by this run"),
+                              "loan": "still checked out" if borrowed else "not borrowed by this run",
                               "error": f"No terminal status after {_AUDIOBOOK_MAX_WATCH_SECONDS // 60} min"})
         except Exception as exc:
             logger.warning("audiobook watcher %s failed: %s", title_id, exc)
@@ -739,6 +769,10 @@ async def libby_audiobook_download_cancel(current_user: User = Depends(get_curre
 _bg_downloads: set = set()
 
 
+# Title ids of ebooks being borrowed / downloaded right now, for the Loans page (#556).
+ebook_downloads: set = set()
+
+
 @router.post("/download-async")
 async def libby_download_async(
     payload: DownloadRequest = Body(...),
@@ -752,7 +786,10 @@ async def libby_download_async(
         "card_id": payload.card_id,
         "title": payload.title or "",
         "request_id": request_id,
+        "no_return": True,      # (#556) it goes back through the return queue, like every loan
     }
+    started = datetime.utcnow()
+    ebook_downloads.add(payload.title_id)
 
     async def _run():
         from ..services.event_log_service import log_event
@@ -770,6 +807,7 @@ async def libby_download_async(
                           detail={"request_id": request_id, "file": data.get("filename"),
                                   "library": data.get("library"),
                                   "returned": bool(data.get("returned_now"))})
+                await _track_loan(payload.title_id, payload.card_id, payload.title or "", started)
             else:
                 log_event("libby", "borrow_failed", level="error", title=payload.title or "",
                           detail={"request_id": request_id,
@@ -784,6 +822,7 @@ async def libby_download_async(
             except Exception:
                 pass
         finally:
+            ebook_downloads.discard(payload.title_id)
             _bg_downloads.discard(task)
 
     task = asyncio.create_task(_run())
@@ -871,8 +910,15 @@ async def libby_loans(request: Request, current_user: User = Depends(get_current
         return resp
     try:
         from ..services.loan_reconcile_service import loan_states
+        from ..services import audiobook_queue_service as aq
         data = _json_body(resp)
-        loan_states(db, data.get("loans") or [])
+        busy = {*ebook_downloads, *audio_watchers, *(j["title_id"] for j in aq.jobs())}
+        loans = data.get("loans") or []
+        if any(l.get("loanType") == "audiobook" for l in loans):
+            now = await audiobook_engine_status() or {}      # one the wishlist started, or from before a restart
+            if now.get("active"):
+                busy.add(str(now.get("title_id")))
+        loan_states(db, loans, busy)
         return JSONResponse(data)
     except Exception as exc:   # the extras must never cost him the loans themselves
         logger.warning("libby loans: couldn't add what happens next: %s", exc)

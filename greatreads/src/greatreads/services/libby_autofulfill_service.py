@@ -430,22 +430,29 @@ def run_autofulfill(db: Session, *, force: bool = False) -> dict:
 
 # ── UI-borrow takeover (#203) ─────────────────────────────────────────────────
 
-def enqueue_borrowed(db: Session, *, title_id: str, card_id: str, title: str, author: str = "") -> bool:
+def enqueue_borrowed(db: Session, *, title_id: str, card_id: str, title: str, author: str = "",
+                     borrowed_at: datetime | None = None, landed: bool = False) -> bool:
     """Hand an already-borrowed loan to the confirm→return pipeline.
 
     Used by the UI Borrow button (#203): the user (or the borrow route) claimed
     the hold; from here the normal machinery downloads the .acsm, waits for the
     watcher import, and only then returns the loan. Returns False if the title
-    is already queued (idempotent per title_id, #297)."""
+    is already queued (idempotent per title_id, #297). ``borrowed_at``: when the download
+    began, if before now. ``landed``: every file is on disk, so only the wait is left (#556)."""
     with PENDING_LOCK:                       # (#297) atomic read-modify-write
         db.expire_all()
         pending = _get_json(db, SETTING_PENDING, [])
-        if any(str(p.get("title_id")) == str(title_id) for p in pending):
+        done = {"confirmed_at": datetime.utcnow().isoformat(), "file_ok": True} if landed else {}
+        old = next((p for p in pending if str(p.get("title_id")) == str(title_id)), None)
+        if old:
+            if done and not old.get("confirmed_at") and str(old.get("card_id")) == str(card_id):
+                old.update(done)
+                _set(db, SETTING_PENDING, json.dumps(pending))
             return False
         pending.append({
             "title_id": str(title_id), "card_id": str(card_id),
             "title": title, "author": author,
-            "borrowed_at": datetime.utcnow().isoformat(),
+            "borrowed_at": (borrowed_at or datetime.utcnow()).isoformat(), **done,
         })
         _set(db, SETTING_PENDING, json.dumps(pending))
         return True
