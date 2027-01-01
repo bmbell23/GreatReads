@@ -994,6 +994,19 @@ const _LH_FILTERS = {
     owned: { label: 'Already have', icon: 'fa-check', color: 'info', test: h => (h.owned || []).includes(h.holdType) },
     paused: { label: 'Paused', icon: 'fa-pause', color: 'warning', test: h => h.suspended },
 };
+// What the background pass couldn't fix by itself (#403): shown above the holds and loans.
+let _lhNeeds = [];
+async function libbyLoadNeeds() {
+    try { _lhNeeds = (await GreatReads.apiCall('/libby/needs-you', { silent: true })).items || []; }
+    catch (e) { return; }
+    libbyDrawNeeds();
+}
+function libbyDrawNeeds() {
+    const box = document.querySelector('#booksGrid .libby-needs');
+    if (box) box.innerHTML = !_lhNeeds.length ? '' : `<div class="alert alert-warning py-2 small">
+        <div class="fw-semibold mb-1"><i class="fas fa-hand me-1"></i>Needs you (${_lhNeeds.length})</div>
+        ${_lhNeeds.map(i => `<div><strong>${esc(i.title || 'A book')}</strong>: ${esc(i.text || '')}</div>`).join('')}</div>`;
+}
 const _lhBusy = new Set();                       // holds with a pause / resume in flight
 const _lhKey = (titleId, cardId) => `${titleId}|${cardId}`;
 async function loadLibbyLoansHolds(kind, quiet) {
@@ -1004,6 +1017,7 @@ async function loadLibbyLoansHolds(kind, quiet) {
     cards = []; shelfTotal = 0; shelfLoading = false;   // no pagination for these
     if (!quiet) { _lhHolds = []; grid.innerHTML = `<div class="col-12 text-muted text-center py-5"><span class="spinner-border spinner-border-sm me-2"></span>Loading your ${kind}…</div>`; }
     let r;
+    if (!quiet) libbyLoadNeeds();
     // Each library's hold limit comes from the cards; show the holds without waiting for it.
     if (kind === 'holds' && !_libbyHarvestCards) libbyLoadHarvestCards().then(() => {
         if (shelfStatus === 'holds' && _lhHolds.length && gen === _lhGen) renderLibbyHolds();
@@ -1022,7 +1036,8 @@ async function loadLibbyLoansHolds(kind, quiet) {
         grid.innerHTML = `<div class="col-12 text-muted text-center py-5"><i class="fas ${kind === 'holds' ? 'fa-clock' : 'fa-book-open-reader'} fa-2x mb-2 d-block"></i>No ${kind} right now.</div>`;
         return;
     }
-    grid.innerHTML = items.map(it => libbyLoanHoldCard(it, kind)).join('');
+    grid.innerHTML = '<div class="col-12 libby-needs"></div>' + items.map(it => libbyLoanHoldCard(it, kind)).join('');
+    libbyDrawNeeds();
 }
 // Holds used per card, tightest first: paused holds take up a slot too (#541).
 function libbyHoldSlotsHtml(holds) {
@@ -1052,10 +1067,11 @@ function renderLibbyHolds() {
     }).join('');
     const checked = _lhCheckedAt ? `<div class="small text-muted">Other libraries checked ${esc(new Date(_lhCheckedAt + 'Z')
         .toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div>` : '';
-    document.getElementById('booksGrid').innerHTML = `<div class="col-12 mb-2">${filters}<button class="btn btn-sm btn-outline-primary mb-1" onclick="grHoldsToWishlist(this)"
+    document.getElementById('booksGrid').innerHTML = `<div class="col-12 libby-needs"></div><div class="col-12 mb-2">${filters}<button class="btn btn-sm btn-outline-primary mb-1" onclick="grHoldsToWishlist(this)"
                title="Make sure every title you have on hold is also on your Wishlist"><i class="fas fa-bookmark me-1"></i>Add all holds to Wishlist</button>
             <div class="small text-muted mt-1"><span class="me-2">Hold slots used:</span>${libbyHoldSlotsHtml(_lhHolds)}</div>${checked}</div>`
         + show.map(it => libbyLoanHoldCard(it, 'holds')).join('');
+    libbyDrawNeeds();
 }
 function libbyHoldsFilter(k) { _lhFilter = _lhFilter === k ? null : k; renderLibbyHolds(); }
 // Pause / resume from the card. Never cancels or moves the hold; the re-read then shows
