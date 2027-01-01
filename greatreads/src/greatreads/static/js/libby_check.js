@@ -366,8 +366,8 @@ function libbyHoldPanel(media, kind, cardId) {
     _libbyHoldPanel = media ? { media, kind, cardId } : null;
     libbyRenderAction();
 }
-const _libbyHoldCall = (action, titleId, cardId) => GreatReads.apiCall('/libby/holds/' + action,
-    { method: 'POST', data: { title_id: String(titleId), card_id: String(cardId) }, silent: true });
+const _libbyHoldCall = (action, titleId, cardId, keep) => GreatReads.apiCall('/libby/holds/' + action,
+    { method: 'POST', data: { title_id: String(titleId), card_id: String(cardId), ...(keep ? { keep: true } : {}) }, silent: true });
 // Run one hold change: lock the buttons, then re-read holds + slots so the popup shows
 // what Libby really has, whether or not the change worked.
 async function _libbyHoldRun(media, fn) {
@@ -417,7 +417,7 @@ function libbyHoldHere(media, dropId, sure) {
             try { await _libbyHoldCall('cancel', drop.id, card); }
             catch (e) { showToast(`Couldn’t give up “${drop.title}”, so nothing changed. ${libbyErrMsg(e, 'cancel')}`, 'danger'); return; }
         }
-        try { await _libbyHoldCall('place', tid, card); }
+        try { await _libbyHoldCall('place', tid, card, _libbyOwnsFmt(c, media)); }   // owned → he said "Hold anyway"
         catch (e) {
             const why = libbyErrMsg(e, 'hold');
             if (drop) {
@@ -952,7 +952,7 @@ async function libbyPlaceHold() {
     }
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Placing hold…'; }
     try {
-        await GreatReads.apiCall('/libby/holds/place', { method: 'POST', data: { title_id: _libbyTitleIdFor(cardId), card_id: cardId }, silent: true });
+        await GreatReads.apiCall('/libby/holds/place', { method: 'POST', data: { title_id: _libbyTitleIdFor(cardId), card_id: cardId, ...(_libbyOwnsFmt(c, media) ? { keep: true } : {}) }, silent: true });
         showToast('Hold placed.', 'success');
         if (btn) btn.innerHTML = '<i class="fas fa-check me-2"></i>On hold';
         grLibbyAddWishlist(c, true);   // #170: anything on hold is also on the Wishlist

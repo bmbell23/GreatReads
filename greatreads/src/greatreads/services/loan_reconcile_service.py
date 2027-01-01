@@ -6,6 +6,7 @@ Runs inside every auto-fulfill pass, against what Libby really has on loan:
     not there yet -> the download is tried again, MAX_TRIES times;
   * whatever still needs a person becomes a "needs you" item: listed on the Holds and
     Loans pages, and sent once to #greatreads with a mention.
+  * a hold on a format that is provably in the library is cancelled (#548).
 An unimported loan is never returned.
 """
 
@@ -29,6 +30,8 @@ RETURN_FAILING = timedelta(hours=24)
 FORGET_TOLD = timedelta(days=3)        # a problem that comes back after this is news again
 REMIND_EVERY = timedelta(days=7)       # still unsolved (or the post got lost): say it again
 MAX_TRIES = int(os.environ.get("LIBBY_LOAN_MAX_TRIES", "3"))
+SETTING_KEEP = "libby_holds_keep"      # ["<title id>"] placed with "Hold anyway": never cancelled
+MAX_CANCELS_PER_DAY = 10               # a matching bug must not be able to empty his holds
 MAX_KICKS_PER_RUN = 2                  # each download can take minutes
 EXPIRES_SOON_DAYS = 2
 _GENERIC_SUBTITLE = re.compile(r":\s*an?\s+(\w+\s+)?(novel|novella|memoir)\s*$", re.I)
@@ -48,15 +51,159 @@ def _owned(db, title: str, author: str, fmt: str) -> str | None:
     """"yes" when this very title is in the library in this format; "maybe" when only a
     near match is (owning Mistborn is not owning Mistborn: Secret History). Only "yes" may
     lead to a return: a false one would send back a book he doesn't have."""
+    exact, near = _matches(db, title, author, fmt)
+    return "yes" if exact else "maybe" if near else None
+
+
+def _matches(db, title: str, author: str, fmt: str) -> tuple:
+    """(books that are this very title, near matches) owned in this format."""
     from ..models.book import Book
     from ..models.inventory import Inventory
     from .wishlist_acquire_service import _match_row
     col = Inventory.owned_audio if fmt == "audiobook" else Inventory.owned_ebook
     near = [b for b in db.query(Book).join(Inventory, Inventory.book_id == Book.id).filter(col.is_(True)).all()
             if b.title and _match_row(title, author, {"title": b.title, "author": b.author})]
-    if any(_plain(b.title) == _plain(title) for b in near):
-        return "yes"
-    return "maybe" if near else None
+    return [b for b in near if _plain(b.title) == _plain(title)], near
+
+
+def _calibre_serves(cal_id: str) -> bool:
+    """Calibre hands over a real file for this book. Asked over HTTP because most of the
+    library is links to the NAS, which this container can't see."""
+    import httpx
+    from ..ereader_api import CALIBRE_LIBRARY, CALIBRE_URL
+    from .import_service import _ro_connect
+    from ..config import settings
+    conn = _ro_connect(settings.calibre_db_path)
+    if conn is None:
+        return False
+    try:
+        formats = [r[0] for r in conn.execute("SELECT format FROM data WHERE book = ?", (int(cal_id),))]
+    finally:
+        conn.close()
+    for f in formats:
+        with httpx.stream("GET", f"{CALIBRE_URL}/get/{f}/{int(cal_id)}/{CALIBRE_LIBRARY}", timeout=20) as r:
+            if r.status_code == 200 and len(next(r.iter_bytes(1024), b"")) == 1024:
+                return True
+    return False
+
+
+def _abs_has(abs_id: str) -> bool:
+    """Audiobookshelf has this item with its files present."""
+    from ..config import settings
+    from .import_service import _ro_connect
+    conn = _ro_connect(settings.abs_db_path)
+    if conn is None:
+        return False
+    try:
+        return conn.execute("SELECT 1 FROM libraryItems WHERE id = ? AND NOT isMissing AND NOT isInvalid "
+                            "AND size > 0", (abs_id,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def _only_graphic(db, book_id) -> bool:
+    from ..models.inventory import Inventory
+    return db.query(Inventory).filter(Inventory.book_id == book_id, Inventory.graphic_audio.is_(True)).first() is not None
+
+
+def have_for_hold(db, hold: dict) -> tuple:
+    """("yes" | "maybe" | None, books that are this very title) for a hold (#548). A
+    GraphicAudio dramatization is not the audiobook he's waiting for."""
+    fmt = hold.get("holdType") or "ebook"
+    if fmt not in ("ebook", "audiobook"):
+        return None, []
+    exact, near = _matches(db, hold.get("title") or "", hold.get("author") or "", fmt)
+    if fmt == "audiobook":
+        exact, near = ([b for b in x if not _only_graphic(db, b.id)] for x in (exact, near))
+    return ("yes" if exact else "maybe" if near else None), exact
+
+
+def _whole_audiobook(db, title: str) -> bool:
+    """We downloaded every part of it: Audiobookshelf can't tell half a book from a whole one."""
+    from ..models.event_log import EventLog
+    for (detail,) in db.query(EventLog.detail).filter(
+            EventLog.category == "libby", EventLog.event == "audiobook_download", EventLog.title == title):
+        try:
+            d = json.loads(detail or "{}")
+            if int(d["parts"]) >= int(d["parts_total"]) > 0:
+                return True
+        except (ValueError, KeyError, TypeError):
+            continue
+    return False
+
+
+def _proven(db, hold: dict) -> bool | None:
+    """Is this hold a leftover: same title, author and format, the hold is older than the
+    book's arrival, and the file is really there? A hold placed after the book arrived was
+    meant (a bad copy, another edition). None = couldn't check the file just now."""
+    from ..models.external_import import ExternalImport
+    placed = str(hold.get("placedDate") or "")[:10]
+    audio = hold.get("holdType") == "audiobook"
+    unsure = False
+    for b in have_for_hold(db, hold)[1]:
+        if audio and not _whole_audiobook(db, hold.get("title") or ""):
+            continue
+        for e in db.query(ExternalImport).filter_by(book_id=b.id, source="audiobookshelf" if audio else "calibre"):
+            if not placed or not e.imported_at or placed >= e.imported_at.date().isoformat():
+                continue
+            try:
+                if (_abs_has if audio else _calibre_serves)(e.external_id):
+                    return True
+            except Exception as exc:   # noqa: BLE001 -- e.g. Calibre restarting
+                unsure = True
+                logger.warning("hold cleanup: couldn't check the file of %s: %s", b.title, exc)
+    return None if unsure else False
+
+
+def kept_holds(db) -> set:
+    """Title ids he placed with "Hold anyway". By title, so moving the hold keeps the promise."""
+    from .libby_autofulfill_service import _get_json
+    return set(_get_json(db, SETTING_KEEP, []))
+
+
+def keep_hold(db, title_id) -> None:
+    from .libby_autofulfill_service import _get_json, _set
+    t = str(title_id)
+    _set(db, SETTING_KEEP, json.dumps(([x for x in _get_json(db, SETTING_KEEP, []) if x != t] + [t])[-200:]))
+
+
+def cancel_dupes(db, holds: list, log: list) -> set:
+    """Cancel leftover holds on books he provably has in that format (#548). What can't be
+    proven or cancelled stays, and find_problems asks him, except for the returned keys:
+    those couldn't be checked this time and are tried again next pass."""
+    from . import audiobook_queue_service as aq
+    from . import libby_autofulfill_service as af
+    from ..models.event_log import EventLog
+    done = db.query(EventLog).filter(EventLog.event == "hold_cancelled",
+                                     EventLog.ts >= datetime.utcnow() - timedelta(days=1)).count()
+    kept, later = kept_holds(db), set()
+    for h in holds:
+        if str(h.get("id")) in kept:
+            continue
+        proven = _proven(db, h)
+        if proven is None or (proven and done >= MAX_CANCELS_PER_DAY):
+            later.add(_key(h.get("id"), h.get("cardId")))
+        if not proven or done >= MAX_CANCELS_PER_DAY:
+            continue
+        title, fmt = h.get("title") or "", h.get("holdType") or "ebook"
+        info = {"card_id": str(h["cardId"]), "title_id": str(h["id"]), "media": fmt}
+        try:
+            status, data = af._engine_post("/api/holds/cancel", {"title_id": info["title_id"], "card_id": info["card_id"]})
+        except Exception as exc:   # noqa: BLE001 -- it may or may not have gone through
+            logger.warning("hold cleanup: no answer cancelling %s: %s", title, exc)
+            log_event("libby", "hold_cancel_unsure", level="warn", title=title, detail=info)
+            continue
+        if status >= 400:
+            logger.warning("hold cleanup: cancel refused for %s: %s", title, (data or {}).get("error", status))
+            continue
+        done += 1
+        log.append({"title": title, "event": "hold_cancelled", "detail": f"the {fmt} is already in the library"})
+        log_event("libby", "hold_cancelled", title=title, detail=info)
+        try:
+            aq.remove(info["title_id"])    # don't borrow it later (#539)
+        except Exception as exc:   # noqa: BLE001
+            logger.warning("hold cleanup: queue cleanup failed for %s: %s", title, exc)
+    return later
 
 
 def _card_problem(card: dict | None) -> str | None:
@@ -155,7 +302,7 @@ def _expiry(loan: dict) -> tuple:
     return f" It expires {d:%b} {d.day}.", (d - date.today()).days <= EXPIRES_SOON_DAYS
 
 
-def find_problems(db, pending: list, stuck: list, holds: list, cards: dict) -> list:
+def find_problems(db, pending: list, stuck: list, holds: list, cards: dict, later=()) -> list:
     """Everything that won't sort itself out: [{key, title, text}]."""
     from . import libby_autofulfill_service as af
     now, out = datetime.utcnow(), []
@@ -178,15 +325,17 @@ def find_problems(db, pending: list, stuck: list, holds: list, cards: dict) -> l
     for h in holds:
         by_card.setdefault(str(h.get("cardId")), []).append(h)
     fails = af._get_json(db, af.SETTING_FAILS, {})
-    dupes = set()
-    for h in holds:   # waiting for a book he already has in that format (#548)
+    dupes, kept = set(), kept_holds(db)
+    for h in holds:   # has it in that format, but cancel_dupes couldn't prove or cancel it (#548)
+        if str(h.get("id")) in kept or _key(h.get("id"), h.get("cardId")) in later:
+            continue
         fmt = h.get("holdType") or "ebook"
-        if _owned(db, h.get("title") or "", h.get("author") or "", fmt) == "yes":
+        if have_for_hold(db, h)[0] == "yes":
             k = _key(h.get("id"), h.get("cardId"))
             dupes.add(k)
             add(f"dupe:{k}", h.get("title"),
-                f"You already have the {fmt}, so your hold at {name(h.get('cardId'))} is wasting a slot. "
-                "Cancel it on the Holds page.")
+                f"You seem to have the {fmt} already, but I can't be sure your hold at {name(h.get('cardId'))} "
+                "is a leftover. If your copy is fine, cancel it on the Holds page.")
     for cid, mine in by_card.items():
         why = _card_problem(cards.get(cid))
         ebooks = [h for h in mine if (h.get("holdType") or "ebook") == "ebook"]
