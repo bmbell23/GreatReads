@@ -101,6 +101,34 @@ def _abs_has(abs_id: str) -> bool:
         conn.close()
 
 
+def file_there(db, book_id, since: datetime) -> bool | None:
+    """An import of this book at/after ``since`` has its file (#552). None = couldn't check."""
+    from ..models.external_import import ExternalImport
+    unsure = False
+    for e in db.query(ExternalImport).filter(ExternalImport.book_id == book_id, ExternalImport.imported_at >= since):
+        try:
+            if (_abs_has if e.source == "audiobookshelf" else _calibre_serves)(e.external_id):
+                return True
+        except Exception as exc:   # noqa: BLE001 -- e.g. Calibre restarting
+            unsure = True
+            logger.warning("couldn't check the file of %s %s: %s", e.source, e.external_id, exc)
+    return None if unsure else False
+
+
+def loan_states(db, loans: list) -> None:
+    """Say on each loan what happens next (#552): "returning" (in the library; ``returnsAt``
+    is when it goes back), "importing", or "not_here"."""
+    from . import card_budget as cb
+    from . import libby_autofulfill_service as af
+    queue = {_key(p.get("title_id"), p.get("card_id")): p for p in af._get_json(db, af.SETTING_PENDING, [])}
+    wait = timedelta(days=cb.min_loan_days(db))
+    for l in loans:
+        p = queue.get(_key(l.get("id"), l.get("cardId")))
+        l["state"] = "not_here" if not p else "returning" if p.get("confirmed_at") else "importing"
+        if l["state"] == "returning":
+            l["returnsAt"] = (af._parse_dt(p.get("borrowed_at", "")) + wait).isoformat()
+
+
 def _only_graphic(db, book_id) -> bool:
     from ..models.inventory import Inventory
     return db.query(Inventory).filter(Inventory.book_id == book_id, Inventory.graphic_audio.is_(True)).first() is not None
@@ -251,7 +279,7 @@ def reconcile(db, pending: list, loans: list, cards: dict, log: list) -> tuple:
                  "author": author, "borrowed_at": s["first_seen"]}
         have = _owned(db, title, author, fmt)
         if have == "yes":
-            keep.append({**entry, "confirmed_at": now.isoformat()})
+            keep.append({**entry, "confirmed_at": now.isoformat(), "file_ok": True})
             log.append({"title": title, "event": "loan_adopted", "detail": "already in the library; will be returned"})
             continue
         if have == "maybe":

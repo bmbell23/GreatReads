@@ -189,7 +189,7 @@ def test_a_card_problem_is_told_and_heals_itself(engine):
 
 
 def test_queue_entries_whose_loan_is_gone_are_dropped(engine, db):
-    enqueue(db, "1", "Blood and Bone", confirmed_at=datetime.utcnow().isoformat())
+    enqueue(db, "1", "Blood and Bone", confirmed_at=datetime.utcnow().isoformat(), file_ok=True)
     enqueue(db, "2", "Lost")
     enqueue(db, "3", "Just borrowed", borrowed_at=datetime.utcnow().isoformat())
     engine.run()
@@ -207,7 +207,7 @@ def test_no_answer_from_libby_changes_nothing(engine, db):
 def test_a_refused_return_is_told_after_a_day(engine, db):
     engine.loans, engine.refuse_return = [loan("1", "Redwall")], True
     old = (datetime.utcnow() - timedelta(days=5)).isoformat()
-    enqueue(db, "1", "Redwall", borrowed_at=old, confirmed_at=old)
+    enqueue(db, "1", "Redwall", borrowed_at=old, confirmed_at=old, file_ok=True)
     engine.run()
     assert engine.needs() == []
     engine.run(hours=25)

@@ -1036,7 +1036,11 @@ async function loadLibbyLoansHolds(kind, quiet) {
         grid.innerHTML = `<div class="col-12 text-muted text-center py-5"><i class="fas ${kind === 'holds' ? 'fa-clock' : 'fa-book-open-reader'} fa-2x mb-2 d-block"></i>No ${kind} right now.</div>`;
         return;
     }
-    grid.innerHTML = '<div class="col-12 libby-needs"></div>' + items.map(it => libbyLoanHoldCard(it, kind)).join('');
+    const count = s => items.filter(i => i.state === s).length;   // #552
+    const sum = kind !== 'loans' ? '' : [[count('returning'), 'in your library, going back by themselves'],
+        [count('importing'), 'still importing'], [count('not_here'), 'not downloaded']]
+        .filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join(' · ');
+    grid.innerHTML = '<div class="col-12 libby-needs"></div>' + (sum ? `<div class="col-12 small text-muted mb-2">${sum}</div>` : '') + items.map(it => libbyLoanHoldCard(it, kind)).join('');
     libbyDrawNeeds();
 }
 // Holds used per card, tightest first: paused holds take up a slot too (#541).
@@ -1149,12 +1153,18 @@ function libbyLoanHoldCard(it, kind) {
     } else {
         const due = it.expireDate || it.dueDate || it.expires;
         const left = (it.daysLeft != null) ? `${it.daysLeft} day${it.daysLeft === 1 ? '' : 's'} left` : (due ? `Due ${esc(String(due).slice(0, 10))}` : '');
-        meta = `<div class="small text-muted text-truncate">${lib}</div><div class="small">${esc(left)}</div>`;
+        // #552: what happens to it next, so a full shelf of loans doesn't look stuck.
+        const back = it.returnsAt ? new Date(it.returnsAt + 'Z') : null;
+        const next = it.state === 'returning'
+            ? `<div class="small text-success"><i class="fas fa-check me-1"></i>In your library. Goes back by itself ${back > new Date() ? esc(back.toLocaleDateString([], { month: 'short', day: 'numeric' })) : 'soon'}.</div>`
+            : it.state === 'importing' ? '<div class="small text-muted"><i class="fas fa-hourglass-half me-1"></i>Importing into your library…</div>'
+            : it.state === 'not_here' ? '<div class="small text-warning"><i class="fas fa-triangle-exclamation me-1"></i>Not downloaded</div>' : '';
+        meta = `<div class="small text-muted text-truncate">${lib}</div><div class="small">${esc(left)}</div>${next}`;
         const returnBtn = `<button class="btn btn-sm btn-outline-secondary w-100 mt-1" onclick="libbyReturnLoan('${tid}','${cid}',this)"><i class="fas fa-rotate-left me-1"></i>Return</button>`;
         // #189: an ebook loan that was borrowed but not downloaded (e.g. missing
         // website creds at borrow time) can be (re)downloaded here once creds are
         // fixed — the pipeline imports it, then it can be returned.
-        const dlBtn = (!isAudio && it.downloadEligible)
+        const dlBtn = (!isAudio && it.downloadEligible && it.state !== 'returning')
             ? `<button class="btn btn-sm btn-primary w-100 mt-1" data-title="${esc(it.title || '')}"
                    onclick="libbyDownloadLoan('${tid}','${cid}',this)"><i class="fas fa-cloud-arrow-down me-1"></i>Download</button>`
             : '';

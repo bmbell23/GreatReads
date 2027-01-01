@@ -863,8 +863,20 @@ def libby_needs_you(current_user: User = Depends(get_current_user), db: Session 
 # ── Milestone 4 — loans, holds, cards ────────────────────────────────────────
 
 @router.get("/loans")
-async def libby_loans(request: Request, current_user: User = Depends(get_current_user)):
-    return await _engine_get("/api/loans", params=dict(request.query_params))
+async def libby_loans(request: Request, current_user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    """Loans, each with what happens to it next (#552)."""
+    resp = await _engine_get("/api/loans", params=dict(request.query_params))
+    if resp.status_code >= 400:
+        return resp
+    try:
+        from ..services.loan_reconcile_service import loan_states
+        data = _json_body(resp)
+        loan_states(db, data.get("loans") or [])
+        return JSONResponse(data)
+    except Exception as exc:   # the extras must never cost him the loans themselves
+        logger.warning("libby loans: couldn't add what happens next: %s", exc)
+        return resp
 
 
 @router.get("/holds")

@@ -16,7 +16,7 @@ and each run does two phases:
 
   1. Process pending: for every borrowed-but-not-returned title, check whether it
      has since imported (a fresh ExternalImport row matched to the hold by
-     title+author via the #135 matcher). Imported → return the loan + drop it.
+     title+author via the #135 matcher, with a file really behind it, #552). Imported → return the loan + drop it.
      Still missing past CONFIRM_TIMEOUT → drop it and LEAVE the loan (never return
      something we couldn't confirm). (#357) Even once confirmed, the loan is only
      returned when it is at least ``min_loan_days`` old (default 3): instant
@@ -162,9 +162,10 @@ def _engine_post(path: str, body: dict, timeout: float = _ENGINE_TIMEOUT):
 
 # ── import confirmation ───────────────────────────────────────────────────────
 
-def _imported_since(db: Session, title: str, author: str, since: datetime) -> bool:
-    """True if a book matching (title, author) has an ExternalImport at/after
-    ``since`` — i.e. the borrowed .acsm has landed in Calibre and synced in."""
+def _imported_since(db: Session, title: str, author: str, since: datetime) -> bool | None:
+    """True if a book matching (title, author) has an ExternalImport at/after ``since``
+    with its file really there. An import cut short by a restart leaves a record with no
+    book in it (#552). None = couldn't check the file just now."""
     rows = (
         db.query(ExternalImport.book_id)
         .filter(ExternalImport.imported_at >= since)
@@ -177,7 +178,8 @@ def _imported_since(db: Session, title: str, author: str, since: datetime) -> bo
         {"book_id": b.id, "tt": _tokens(b.title), "core": _core_tokens(b.title), "at": _tokens(b.author or "")}
         for b in db.query(Book).filter(Book.id.in_(ids)).all()
     ]
-    return _match_owned(title or "", author or "", index) is not None
+    m = _match_owned(title or "", author or "", index)
+    return lr.file_there(db, m["book_id"], since) if m else False
 
 
 # ── the run ───────────────────────────────────────────────────────────────────
@@ -206,7 +208,13 @@ def _process_pending(db: Session, log: list) -> list:
         borrowed_at = _parse_dt(item.get("borrowed_at", ""))
         # Confirm against imports since (just before) the borrow.
         since = borrowed_at - timedelta(minutes=2)
-        if item.get("confirmed_at") or _imported_since(db, title, author, since):
+        # ``file_ok``: seen for real. Entries confirmed before #552 are checked once more.
+        landed = bool(item.get("confirmed_at") and item.get("file_ok")) or _imported_since(db, title, author, since)
+        if landed is None:
+            keep.append(item)      # Calibre isn't answering: neither return it nor give up on it
+            continue
+        if landed:
+            item["file_ok"] = True
             if not item.get("confirmed_at"):
                 item["confirmed_at"] = now.isoformat()      # (#357) tracked separately from the timeout
                 log.append({"title": title, "event": "import_confirmed", "detail": "waiting out min loan age"
@@ -232,6 +240,8 @@ def _process_pending(db: Session, log: list) -> list:
                 log.append({"title": title, "event": "return_failed", "detail": item["return_error"]})
             continue
         # Not yet imported.
+        if item.pop("confirmed_at", None):
+            log.append({"title": title, "event": "no_file", "detail": "imported without a file; not returning it"})
         if now - borrowed_at > timedelta(hours=CONFIRM_TIMEOUT_HOURS):
             log.append({"title": title, "event": "gave_up",
                         "detail": f"no import after {CONFIRM_TIMEOUT_HOURS:g}h — loan left in place"})
