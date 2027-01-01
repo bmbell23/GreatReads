@@ -987,7 +987,13 @@ function renderLibby(q) {
 
 // ── Holds / Loans shelves (#163) ─────────────────────────────────────────────
 // #541: `quiet` re-reads behind the cards already on screen (after a pause / resume).
-let _lhHolds = [], _lhPausedOnly = false, _lhGen = 0;
+let _lhHolds = [], _lhFilter = null, _lhGen = 0, _lhCheckedAt = null;
+// Holds filters (#541, #544). "Already have" means in the format that's on hold.
+const _LH_FILTERS = {
+    better: { label: 'Better library', icon: 'fa-forward', color: 'success', test: h => !!h.better },
+    owned: { label: 'Already have', icon: 'fa-check', color: 'info', test: h => (h.owned || []).includes(h.holdType) },
+    paused: { label: 'Paused', icon: 'fa-pause', color: 'warning', test: h => h.suspended },
+};
 const _lhBusy = new Set();                       // holds with a pause / resume in flight
 const _lhKey = (titleId, cardId) => `${titleId}|${cardId}`;
 async function loadLibbyLoansHolds(kind, quiet) {
@@ -1010,7 +1016,7 @@ async function loadLibbyLoansHolds(kind, quiet) {
     }
     if (shelfStatus !== kind || gen !== _lhGen) return;
     const items = (r && r[kind]) || [];
-    if (kind === 'holds') { _lhHolds = items; if (items.length) return renderLibbyHolds(); }
+    if (kind === 'holds') { _lhHolds = items; _lhCheckedAt = r.checkedAt; if (items.length) return renderLibbyHolds(); }
     if (sc) sc.textContent = items.length ? `${items.length} ${kind === 'holds' ? (items.length === 1 ? 'hold' : 'holds') : (items.length === 1 ? 'loan' : 'loans')}` : '';
     if (!items.length) {
         grid.innerHTML = `<div class="col-12 text-muted text-center py-5"><i class="fas ${kind === 'holds' ? 'fa-clock' : 'fa-book-open-reader'} fa-2x mb-2 d-block"></i>No ${kind} right now.</div>`;
@@ -1035,19 +1041,23 @@ function libbyHoldSlotsHtml(holds) {
 }
 function renderLibbyHolds() {
     const paused = _lhHolds.filter(h => h.suspended);
-    if (!paused.length) _lhPausedOnly = false;
-    const show = _lhPausedOnly ? paused : _lhHolds, n = _lhHolds.length;
+    if (_lhFilter && !_lhHolds.some(_LH_FILTERS[_lhFilter].test)) _lhFilter = null;
+    const show = _lhFilter ? _lhHolds.filter(_LH_FILTERS[_lhFilter].test) : _lhHolds, n = _lhHolds.length;
     const sc = document.getElementById('shelfCount');
     if (sc) sc.textContent = `${n} ${n === 1 ? 'hold' : 'holds'}${paused.length ? ` · ${paused.length} paused` : ''}`;
-    const pausedBtn = paused.length
-        ? `<button class="btn btn-sm ${_lhPausedOnly ? 'btn-warning' : 'btn-outline-warning'} me-1 mb-1" aria-pressed="${_lhPausedOnly}"
-               onclick="libbyTogglePaused()"><i class="fas fa-pause me-1"></i>Paused (${paused.length})</button>` : '';
-    document.getElementById('booksGrid').innerHTML = `<div class="col-12 mb-2">${pausedBtn}<button class="btn btn-sm btn-outline-primary mb-1" onclick="grHoldsToWishlist(this)"
+    const filters = Object.entries(_LH_FILTERS).map(([k, f]) => {
+        const c = _lhHolds.filter(f.test).length;
+        return c ? `<button class="btn btn-sm btn-${_lhFilter === k ? '' : 'outline-'}${f.color} me-1 mb-1" aria-pressed="${_lhFilter === k}"
+            onclick="libbyHoldsFilter('${k}')"><i class="fas ${f.icon} me-1"></i>${f.label} (${c})</button>` : '';
+    }).join('');
+    const checked = _lhCheckedAt ? `<div class="small text-muted">Other libraries checked ${esc(new Date(_lhCheckedAt + 'Z')
+        .toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</div>` : '';
+    document.getElementById('booksGrid').innerHTML = `<div class="col-12 mb-2">${filters}<button class="btn btn-sm btn-outline-primary mb-1" onclick="grHoldsToWishlist(this)"
                title="Make sure every title you have on hold is also on your Wishlist"><i class="fas fa-bookmark me-1"></i>Add all holds to Wishlist</button>
-            <div class="small text-muted mt-1"><span class="me-2">Hold slots used:</span>${libbyHoldSlotsHtml(_lhHolds)}</div></div>`
+            <div class="small text-muted mt-1"><span class="me-2">Hold slots used:</span>${libbyHoldSlotsHtml(_lhHolds)}</div>${checked}</div>`
         + show.map(it => libbyLoanHoldCard(it, 'holds')).join('');
 }
-function libbyTogglePaused() { _lhPausedOnly = !_lhPausedOnly; renderLibbyHolds(); }
+function libbyHoldsFilter(k) { _lhFilter = _lhFilter === k ? null : k; renderLibbyHolds(); }
 // Pause / resume from the card. Never cancels or moves the hold; the re-read then shows
 // what Libby really has.
 async function libbySetHoldPaused(titleId, cardId, pause) {
@@ -1090,7 +1100,9 @@ function libbyLoanHoldCard(it, kind) {
     if (kind === 'holds') {
         const wait = it.isAvailable ? '<span class="text-success fw-semibold">Ready to borrow</span>'
             : `${it.holdPosition != null ? `#${it.holdPosition}${it.holdsCount ? ' of ' + it.holdsCount : ''}` : ''}${it.estimatedWaitDays != null ? ` · ${esc(libbyWaitText(it.estimatedWaitDays))}` : ''}${it.suspended ? ' · <span class="text-warning fw-semibold">Paused</span>' : ''}`;
-        meta = `<div class="small text-muted text-truncate">${lib}</div><div class="small">${wait}</div>${it.placedDate ? `<div class="small text-muted">Placed ${esc(String(it.placedDate).slice(0, 10))}</div>` : ''}`;
+        const have = (it.owned || []).length   // #544
+            ? `<div class="small text-success"><i class="fas fa-check me-1"></i>In library: ${it.owned.join(', ')}</div>` : '';
+        meta = `<div class="small text-muted text-truncate">${lib}</div><div class="small">${wait}</div>${have}${it.placedDate ? `<div class="small text-muted">Placed ${esc(String(it.placedDate).slice(0, 10))}</div>` : ''}`;
         // Ready holds get a Borrow button: ebooks (#203) claim on the hold's OWN
         // card then ride the acsm pipeline (download → confirm import → return);
         // audiobooks (#217) ride the #191 borrow+harvest flow (chip borrow, MP3
@@ -1102,8 +1114,12 @@ function libbyLoanHoldCard(it, kind) {
             : `<button class="btn btn-sm btn-success w-100 mt-1" data-title="${esc(it.title || '')}" data-author="${esc(it.author || '')}"
                    onclick="libbyBorrowHold('${tid}','${cid}',this)"><i class="fas fa-book-open me-1"></i>Borrow &amp; Download</button>`;
         // #497: same popup as Check Libby: every library's wait, move or swap the hold.
-        const moveBtn = `<button class="btn btn-sm btn-outline-primary w-100 mt-1" data-title="${esc(it.title || '')}" data-author="${esc(it.author || '')}"
-            onclick="grCheckLibby(encodeURIComponent(this.dataset.title),encodeURIComponent(this.dataset.author))"><i class="fas fa-right-left me-1"></i>Compare libraries</button>`;
+        // #544: when the background check found a better one, the button says which.
+        const b = it.better;
+        const moveText = !b ? '<i class="fas fa-right-left me-1"></i>Compare libraries'
+            : `<i class="fas fa-forward me-1"></i>${b.available ? 'Available now' : esc(libbyWaitText(b.wait_days))} at ${esc(b.library)}`;
+        const moveBtn = `<button class="btn btn-sm ${b ? 'btn-success' : 'btn-outline-primary'} w-100 mt-1" data-title="${esc(it.title || '')}" data-author="${esc(it.author || '')}"
+            onclick="grCheckLibby(encodeURIComponent(this.dataset.title),encodeURIComponent(this.dataset.author))">${moveText}</button>`;
         // #541: a missed pickup leaves a hold paused until it is resumed by hand.
         const busy = _lhBusy.has(_lhKey(it.id, it.cardId));
         const pauseBtn = `<button class="btn btn-sm ${it.suspended ? 'btn-primary' : 'btn-outline-secondary'} w-100 mt-1"${busy ? ' disabled' : ''}

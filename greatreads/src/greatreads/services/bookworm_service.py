@@ -120,6 +120,7 @@ WISHLIST_ACQUIRE = {
 }
 INLINE_REASON = {"failed", "never_tried", "enqueue_failed"}
 STARTS = {"libby", "import", "calibre"}
+STANDALONE = {("libby", "shorter_waits")}      # about many books: one plain post, no Book Report (#544)
 REPLY_ONLY = {"metadata", "cover", "media"}
 SKIP = {("import", "dismiss")}
 SOURCES = {"calibre": "Calibre", "audiobookshelf": "Audiobookshelf"}
@@ -221,6 +222,11 @@ def render(category: str, event: str, level: str, title: Optional[str],
     if (category, event) in SKIP or category not in STARTS | REPLY_ONLY:
         return None
     d = detail if isinstance(detail, dict) else {}
+    if (category, event) == ("libby", "shorter_waits"):
+        lines = [_safe(x) for x in d.get("lines") or []]
+        more = f"\n…and {len(lines) - 25} more on the Holds page" if len(lines) > 25 else ""
+        return ("⏩ **Better libraries for your holds.** To move one: Store > Holds > Compare libraries.\n"
+                + "\n".join(f"- {x}" for x in lines[:25]) + more) if lines else None
     t = f"**{_safe(title)}**" if title else "a book"
     if event == "audiobook_download_start" and d.get("borrowed"):
         event = "audiobook_borrow_download_start"
@@ -308,7 +314,8 @@ def _remember(key: str, root_id: str) -> None:
         logger.warning("bookworm: couldn't save threads: %s", exc)
 
 
-def _post(client, category: str, text: str, key: Optional[str], title: Optional[str]) -> None:
+def _post(client, category: str, text: str, key: Optional[str], title: Optional[str],
+          standalone: bool = False) -> None:
     global _channel_id
     th = _open_thread(key)
     if th and _stale(th):
@@ -329,6 +336,10 @@ def _post(client, category: str, text: str, key: Optional[str], title: Optional[
         if root_id:
             body["root_id"] = root_id
         return client.post(f"{MM_URL}/api/v4/posts", json=body)
+
+    if standalone:
+        send(text).raise_for_status()
+        return
 
     def open_report() -> str:
         r = send(HEADER.format(t=f"**{_safe(title)}**" if title else "a book"))
@@ -356,7 +367,7 @@ def _run() -> None:
                 lib = None if d.get("library") else _card_library(d.get("card_id"))
                 text = render(category, event, level, title, detail, lib)
                 if text:
-                    _post(client, category, text, key, title)
+                    _post(client, category, text, key, title, (category, event) in STANDALONE)
             except Exception as exc:   # noqa: BLE001 — chat must never break anything
                 logger.warning("bookworm post failed (%s): %s", category, exc)
             finally:
