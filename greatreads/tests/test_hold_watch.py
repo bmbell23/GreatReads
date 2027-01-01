@@ -165,7 +165,7 @@ def test_the_page_says_so(phone):  # noqa: F811
     page, pretend = phone[0](), Libby()
     pretend.holds = [
         hold("1", "10", "Redwall", owned=["physical"], better={"library": "Ohio", "available": True, "wait_days": 0}),
-        hold("2", "10", "Emma", owned=["ebook", "audiobook"]),
+        hold("2", "10", "Emma", owned=["ebook", "audiobook"], dupe="yes"),
         hold("3", "20", "Skysworn", better={"library": "Iowa", "available": False, "wait_days": 3}),
         hold("4", "20", "Destiny")]
     page.route("**/api/libby/**", pretend.handle)

@@ -105,6 +105,7 @@ def _line(hold: dict, find: dict) -> str:
 def run_check(*, force: bool = False) -> dict:
     """Check every hold if the last check is old enough. Returns a summary."""
     from ..database import SessionLocal
+    from .loan_reconcile_service import have_for_hold
     if not _LOCK.acquire(blocking=False):
         return {"skipped": "already running"}
     try:
@@ -114,6 +115,8 @@ def run_check(*, force: bool = False) -> dict:
         if not force and state["at"] and now - datetime.fromisoformat(state["at"]) < timedelta(hours=CHECK_HOURS):
             return {"skipped": "checked recently"}
         raw, holds = wa._libby_cards(), wa._libby_holds()
+        with SessionLocal() as db:   # already in the library: no library is a better one (#548)
+            have = {key(h) for h in holds if have_for_hold(db, h)[0] == "yes"}
         cards = wa._card_usage(raw, holds, [])
         for c in raw:
             cards[str(c.get("cardId", ""))]["login"] = bool(c.get("hasCredentials"))
@@ -123,7 +126,7 @@ def run_check(*, force: bool = False) -> dict:
             k = key(hold)
             if k in state["told"]:
                 told[k] = state["told"][k]
-            if hold.get("isAvailable"):
+            if hold.get("isAvailable") or k in have:
                 continue
             try:
                 rows = wa._libby_search(f"{hold.get('title') or ''} {hold.get('author') or ''}".strip(),

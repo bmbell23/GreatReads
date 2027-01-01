@@ -277,7 +277,7 @@ const _libbyWaitDays = l => (l.estimatedWaitDays == null ? 99999 : l.estimatedWa
 // The search row only knows THAT a title is on hold, not where, so the popup reads the
 // real holds list. null = not loaded (or failed): fall back to the plain badge.
 let _libbyHolds = null;
-let _libbyHoldPanel = null;    // {media, kind:'swap'} | {media, kind:'cancel', cardId}
+let _libbyHoldPanel = null;    // {media, kind:'swap'} | {media, kind:'dupe'} | {media, kind:'cancel', cardId}
 let _libbyHoldBusy = null;     // media whose hold is being changed right now
 async function libbyLoadHolds() {
     try {
@@ -318,6 +318,16 @@ function _libbyHoldAction(media, held, sel, cls) {
     const move = held.length === 1;
     return `<button class="btn btn-sm ${cls} text-nowrap" onclick="libbyHoldHere('${media}')"><i class="fas ${move ? 'fa-right-left' : 'fa-clock'} me-1"></i>${move ? 'Move hold here' : 'Place hold'}</button>`;
 }
+// #548: a hold on a format he already has is a wasted slot, so it asks first.
+const _libbyOwnsFmt = (c, media) => !!c && ((media === 'ebook' && !!c.grOwnedEbook) || (media === 'audiobook' && !!c.grOwnedAudio));
+function _libbyDupeHtml(media) {
+    const p = _libbyHoldPanel;
+    if (!p || p.kind !== 'dupe' || p.media !== media) return '';
+    const dis = _libbyHoldBusy ? ' disabled' : '';
+    return `<div class="border-top mt-2 pt-2 small"><div class="mb-1 text-warning fw-semibold"><i class="fas fa-triangle-exclamation me-1"></i>You already have this ${media}. A hold would waste a slot.</div>
+        <button class="btn btn-sm btn-outline-secondary me-1"${dis} onclick="libbyHoldPanel(null)">Never mind</button>
+        <button class="btn btn-sm btn-outline-warning"${dis} onclick="libbyHoldHere('${media}',null,true)">Hold anyway</button></div>`;
+}
 // Where the hold is, with cancel / resume. Confirms inline: confirm() pop-ups don't
 // reach the user in every app that embeds us.
 function _libbyHeldHtml(media, held) {
@@ -356,8 +366,8 @@ function libbyHoldPanel(media, kind, cardId) {
     _libbyHoldPanel = media ? { media, kind, cardId } : null;
     libbyRenderAction();
 }
-const _libbyHoldCall = (action, titleId, cardId) => GreatReads.apiCall('/libby/holds/' + action,
-    { method: 'POST', data: { title_id: String(titleId), card_id: String(cardId) }, silent: true });
+const _libbyHoldCall = (action, titleId, cardId, keep) => GreatReads.apiCall('/libby/holds/' + action,
+    { method: 'POST', data: { title_id: String(titleId), card_id: String(cardId), ...(keep ? { keep: true } : {}) }, silent: true });
 // Run one hold change: lock the buttons, then re-read holds + slots so the popup shows
 // what Libby really has, whether or not the change worked.
 async function _libbyHoldRun(media, fn) {
@@ -390,7 +400,7 @@ function libbyHoldResume(media, titleId, cardId) {
 // Place this format's hold at the selected library. Already held elsewhere → a move:
 // the new hold goes in BEFORE the old one is cancelled, so a failure never costs the
 // old place in line. dropId = a hold on the same card to give up first (card full).
-function libbyHoldHere(media, dropId) {
+function libbyHoldHere(media, dropId, sure) {
     const c = libbyActive, fmt = c && c.formats && c.formats[media];
     const sel = fmt && _libbyFmtSelected(media, fmt);
     if (!sel) { showToast('No library card available for a hold.', 'warning'); return; }
@@ -398,6 +408,7 @@ function libbyHoldHere(media, dropId) {
     const name = _libbyCardName(card, (sel.key || '').toUpperCase());
     const held = _libbyHeld(media, fmt);
     const old = held.length === 1 && String(held[0].cardId) !== card ? held[0] : null;
+    if (!dropId && !sure && _libbyOwnsFmt(c, media)) { libbyHoldPanel(media, 'dupe'); return; }
     if (!dropId && _libbyCardFull(card)) { libbyHoldPanel(media, 'swap'); return; }
     const drop = dropId ? (_libbyHolds || []).find(h => String(h.id) === String(dropId) && String(h.cardId) === card) : null;
     if (dropId && !drop) return;
@@ -406,7 +417,7 @@ function libbyHoldHere(media, dropId) {
             try { await _libbyHoldCall('cancel', drop.id, card); }
             catch (e) { showToast(`Couldn’t give up “${drop.title}”, so nothing changed. ${libbyErrMsg(e, 'cancel')}`, 'danger'); return; }
         }
-        try { await _libbyHoldCall('place', tid, card); }
+        try { await _libbyHoldCall('place', tid, card, _libbyOwnsFmt(c, media)); }   // owned → he said "Hold anyway"
         catch (e) {
             const why = libbyErrMsg(e, 'hold');
             if (drop) {
@@ -467,7 +478,7 @@ function libbyFormatsHtml(c) {
         // Per-format ownership (#225): an owned format leads with "In Library"
         // rather than a primary Borrow button — but still offers a deliberate
         // re-borrow so a bad copy can be replaced (#292).
-        const ownThis = (s.media === 'ebook' && c.grOwnedEbook) || (s.media === 'audiobook' && c.grOwnedAudio);
+        const ownThis = _libbyOwnsFmt(c, s.media);
         // #298: audiobooks only harvest on a card attached to the browser chip. On
         // any other card the borrow still works, but it's borrow-only (no harvest
         // attempt) and the loan stays out for manual fetch + return.
@@ -553,7 +564,7 @@ function libbyFormatsHtml(c) {
               `Pick another library, or update the card under Libraries &amp; cards.</div>`
             : '';
         rows.push(`<div class="border rounded px-2 py-1 mb-1">
-            <div class="d-flex align-items-center justify-content-between"><span>${label}${harvestBadge} · ${avail}</span>${action}</div>${_libbyHeldHtml(s.media, held)}${fromHtml}${_libbySwapHtml(s.media, sel)}${deadNote}${manualNote}</div>`);
+            <div class="d-flex align-items-center justify-content-between"><span>${label}${harvestBadge} · ${avail}</span>${action}</div>${_libbyHeldHtml(s.media, held)}${ownThis && held.length ? '<div class="small text-warning mt-1"><i class="fas fa-triangle-exclamation me-1"></i>You already have this format, so this hold is wasting a slot.</div>' : ''}${fromHtml}${_libbyDupeHtml(s.media)}${_libbySwapHtml(s.media, sel)}${deadNote}${manualNote}</div>`);
     }
     return rows.length ? rows.join('') : '<div class="small text-muted">Not found on Libby.</div>';
 }
@@ -932,9 +943,16 @@ async function libbyPlaceHold() {
     const cardId = _libbySelectedCard();
     if (!cardId) { showToast('No library card available.', 'warning'); return; }
     const btn = document.getElementById('libbyHoldBtn');
+    const media = (c.mediaType || (c._row && c._row.type)) === 'audiobook' ? 'audiobook' : 'ebook';
+    if (btn && !btn.dataset.sure && _libbyOwnsFmt(c, media)) {   // #548
+        btn.dataset.sure = '1';
+        btn.className = 'btn btn-sm btn-outline-warning';
+        btn.innerHTML = `<i class="fas fa-triangle-exclamation me-2"></i>You already have this ${media}. Hold anyway?`;
+        return;
+    }
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Placing hold…'; }
     try {
-        await GreatReads.apiCall('/libby/holds/place', { method: 'POST', data: { title_id: _libbyTitleIdFor(cardId), card_id: cardId }, silent: true });
+        await GreatReads.apiCall('/libby/holds/place', { method: 'POST', data: { title_id: _libbyTitleIdFor(cardId), card_id: cardId, ...(_libbyOwnsFmt(c, media) ? { keep: true } : {}) }, silent: true });
         showToast('Hold placed.', 'success');
         if (btn) btn.innerHTML = '<i class="fas fa-check me-2"></i>On hold';
         grLibbyAddWishlist(c, true);   // #170: anything on hold is also on the Wishlist

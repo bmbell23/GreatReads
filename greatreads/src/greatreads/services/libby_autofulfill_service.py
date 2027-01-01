@@ -373,6 +373,12 @@ def run_autofulfill(db: Session, *, force: bool = False) -> dict:
     except Exception as exc:   # noqa: BLE001
         db.rollback()
         logger.warning("autofulfill: loan reconcile failed: %s", exc)
+    later: set = set()
+    try:   # (#548) before borrowing: a ready hold on a book he has would be borrowed again
+        later = lr.cancel_dupes(db, _engine_get("/api/holds")["holds"], log)
+    except Exception as exc:   # noqa: BLE001
+        db.rollback()
+        logger.warning("autofulfill: hold cleanup failed: %s", exc)
     # Don't let the in-flight queue grow unbounded: cap new borrows so total
     # pending never exceeds ~2× the per-run cap.
     cap = effective_max(db)
@@ -382,7 +388,7 @@ def run_autofulfill(db: Session, *, force: bool = False) -> dict:
     if stuck is not None:
         try:
             holds = _engine_get("/api/holds")["holds"]
-            lr.report(db, lr.find_problems(db, pending, stuck, holds, cards))
+            lr.report(db, lr.find_problems(db, pending, stuck, holds, cards, later))
         except Exception as exc:   # noqa: BLE001
             db.rollback()
             logger.warning("autofulfill: problem report failed: %s", exc)

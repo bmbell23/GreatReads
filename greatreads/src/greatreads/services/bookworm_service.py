@@ -74,6 +74,8 @@ MESSAGES = {
     ("libby", "autofulfill_giveup"): "⏳ {t} hasn't reached the library yet; the loan is kept and I'll try the download again",
     ("libby", "loan_retry"): "🔁 Trying the download of {t} again{lib}",
     ("libby", "loan_lost"): "⚠️ The loan of {t}{lib} ended before it reached the library",
+    ("libby", "hold_cancelled"): "🧹 Cancelled the {fmt} hold on {t}{lib}: it's already in the library",
+    ("libby", "hold_cancel_unsure"): "⚠️ Tried to cancel the {fmt} hold on {t}{lib} (it's already in the library), but Libby didn't answer",
     ("libby", "audiobook_queued"): "🎧 Queued {t} on audiobook{lib}; it starts when the current download finishes",
     ("libby", "audiobook_download_start"): "🎧 Downloading {t} on audiobook{lib}…",
     ("libby", "audiobook_borrow_download_start"): "🎧 Borrowing {t} on audiobook{lib} and downloading it…",

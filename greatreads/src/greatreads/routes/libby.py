@@ -856,7 +856,7 @@ def libby_needs_you(current_user: User = Depends(get_current_user), db: Session 
     """Loans, holds and cards waiting for a person, from the last auto-fulfill pass (#403)."""
     from ..services.libby_autofulfill_service import _get_json
     from ..services.loan_reconcile_service import SETTING_NEEDS
-    return {"items": [{"title": i.get("title"), "text": i.get("text")}
+    return {"items": [{"key": i.get("key"), "title": i.get("title"), "text": i.get("text")}
                       for i in _get_json(db, SETTING_NEEDS, {}).get("items") or []]}
 
 
@@ -877,13 +877,18 @@ async def libby_holds(request: Request, current_user: User = Depends(get_current
         return resp
     try:
         from ..services import hold_watch_service as hw
+        from ..services.loan_reconcile_service import have_for_hold, kept_holds
         data = _json_body(resp)
-        state, index = hw.load_state(db), _build_owned_index(db)
+        state, index, kept = hw.load_state(db), _build_owned_index(db), kept_holds(db)
         for h in data.get("holds") or []:
             m = _match_owned(h.get("title") or "", h.get("author") or "", index) or {}
             h["owned"] = [f for f, col in (("ebook", "owned_ebook"), ("audiobook", "owned_audio"),
                                            ("physical", "owned_physical")) if m.get(col)]
-            h["better"] = None if h.get("isAvailable") else state["finds"].get(hw.key(h))
+            # #548: a hold on a format he has. "yes" = this very title, "maybe" = a near match.
+            h["dupe"] = have_for_hold(db, h)[0]
+            if h["dupe"] and str(h.get("id")) in kept:
+                h["dupe"] = "kept"
+            h["better"] = None if h.get("isAvailable") or h["dupe"] == "yes" else state["finds"].get(hw.key(h))
         data["checkedAt"] = state["at"]
         return JSONResponse(data)
     except Exception as exc:   # the extras must never cost him the holds themselves
@@ -895,6 +900,7 @@ class TitleCardRequest(BaseModel):
     title_id: str
     card_id: str
     days: int | None = None
+    keep: bool = False      # a hold placed with "Hold anyway" (#548)
 
 
 @router.post("/holds/{action}")
@@ -902,6 +908,7 @@ async def libby_hold_action(
     action: str,
     payload: TitleCardRequest = Body(...),
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """Place / cancel / suspend / unsuspend a hold (engine /api/holds/<action>)."""
     if action not in {"place", "cancel", "suspend", "unsuspend"}:
@@ -911,6 +918,9 @@ async def libby_hold_action(
     body: dict = {"title_id": payload.title_id, "card_id": payload.card_id}
     if action == "suspend":
         body["days"] = payload.days if payload.days is not None else 30
+    if action == "place" and payload.keep:   # before it exists, so no cleanup pass can beat us to it
+        from ..services.loan_reconcile_service import keep_hold
+        keep_hold(db, payload.title_id)
     resp = await _engine_post(f"/api/holds/{action}", body)
     if action == "cancel" and resp.status_code < 400:
         from ..services import audiobook_queue_service as aq
