@@ -43,6 +43,7 @@ from ..models.book import Book
 from ..models.external_import import ExternalImport
 from ..routes.libby import LIBBY_ENGINE_URL, _core_tokens, _match_owned, _tokens
 from . import card_budget as cb          # (#357) shared library-card borrow budget
+from . import loan_reconcile_service as lr
 from .event_log_service import log_event
 
 logger = logging.getLogger(__name__)
@@ -226,6 +227,7 @@ def _process_pending(db: Session, log: list) -> list:
                 # Import is confirmed but the return failed — keep it so we retry
                 # the return next run (the loan is a spare copy, not lost).
                 item["return_error"] = (data or {}).get("error", f"HTTP {status}")
+                item.setdefault("return_failed_at", now.isoformat())      # (#403) told after a day
                 keep.append(item)
                 log.append({"title": title, "event": "return_failed", "detail": item["return_error"]})
             continue
@@ -235,7 +237,8 @@ def _process_pending(db: Session, log: list) -> list:
                         "detail": f"no import after {CONFIRM_TIMEOUT_HOURS:g}h — loan left in place"})
             log_event("libby", "autofulfill_giveup", level="warn", title=title,
                       detail={"after_hours": CONFIRM_TIMEOUT_HOURS})
-            # Drop it: stop retrying, but never auto-return an unconfirmed loan.
+            # Drop it, never auto-return an unconfirmed loan. The reconcile step below picks
+            # the loan up again and retries the download (#403).
             continue
         keep.append(item)
     return keep
@@ -362,12 +365,27 @@ def run_autofulfill(db: Session, *, force: bool = False) -> dict:
         db.expire_all()
         snapshot = list(_get_json(db, SETTING_PENDING, []))
     pending = _process_pending(db, log)
+    # (#403) Compare the queue with what's really on loan. No answer: change nothing.
+    stuck = cards = None
+    try:
+        loans, cards = lr.engine_state()
+        pending, stuck = lr.reconcile(db, pending, loans, cards, log)
+    except Exception as exc:   # noqa: BLE001
+        db.rollback()
+        logger.warning("autofulfill: loan reconcile failed: %s", exc)
     # Don't let the in-flight queue grow unbounded: cap new borrows so total
     # pending never exceeds ~2× the per-run cap.
     cap = effective_max(db)
     # (#357) Confirmed entries only waiting out the min loan age don't count toward the backlog.
     room = max(0, (2 * cap) - sum(1 for p in pending if not p.get("confirmed_at")))
     pending = _acquire(db, pending, min(cap, room), log)
+    if stuck is not None:
+        try:
+            holds = _engine_get("/api/holds")["holds"]
+            lr.report(db, lr.find_problems(db, pending, stuck, holds, cards))
+        except Exception as exc:   # noqa: BLE001
+            db.rollback()
+            logger.warning("autofulfill: problem report failed: %s", exc)
 
     # (#297) Merge, don't overwrite: another thread (the wishlist job / UI borrow) may
     # have enqueued a loan while we were off on network calls. Re-read under the lock and

@@ -851,6 +851,15 @@ async def libby_author_books(request: Request, current_user: User = Depends(get_
     return await _engine_get("/api/author-books", params=dict(request.query_params), timeout=_SEARCH_TIMEOUT)
 
 
+@router.get("/needs-you")
+def libby_needs_you(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Loans, holds and cards waiting for a person, from the last auto-fulfill pass (#403)."""
+    from ..services.libby_autofulfill_service import _get_json
+    from ..services.loan_reconcile_service import SETTING_NEEDS
+    return {"items": [{"title": i.get("title"), "text": i.get("text")}
+                      for i in _get_json(db, SETTING_NEEDS, {}).get("items") or []]}
+
+
 # ── Milestone 4 — loans, holds, cards ────────────────────────────────────────
 
 @router.get("/loans")

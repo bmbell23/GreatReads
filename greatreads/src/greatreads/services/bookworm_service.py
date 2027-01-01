@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 MM_URL = os.environ.get("BOOKWORM_MM_URL", "http://host.docker.internal:8015").rstrip("/")
 MM_TEAM = os.environ.get("BOOKWORM_TEAM", "office")
 MM_CHANNEL = os.environ.get("BOOKWORM_CHANNEL", "greatreads")
+MM_OWNER = os.environ.get("BOOKWORM_OWNER", "brandon")
 THREADS_FILE = os.environ.get(
     "BOOKWORM_THREADS_FILE",
     os.path.join(os.environ.get("EREADER_DATA_DIR", "/app/data"), "bookworm_threads.json"),
@@ -70,7 +71,9 @@ MESSAGES = {
     ("libby", "download_failed"): "⚠️ Borrowed {t} but the .acsm download failed",
     ("libby", "return"): "↩️ Returned {t}{lib} (import confirmed)",
     ("libby", "autofulfill_parked"): "⏸️ Auto-fulfill parked {t} after repeated failures",
-    ("libby", "autofulfill_giveup"): "🛑 Gave up confirming the import of {t}; the loan is kept",
+    ("libby", "autofulfill_giveup"): "⏳ {t} hasn't reached the library yet; the loan is kept and I'll try the download again",
+    ("libby", "loan_retry"): "🔁 Trying the download of {t} again{lib}",
+    ("libby", "loan_lost"): "⚠️ The loan of {t}{lib} ended before it reached the library",
     ("libby", "audiobook_queued"): "🎧 Queued {t} on audiobook{lib}; it starts when the current download finishes",
     ("libby", "audiobook_download_start"): "🎧 Downloading {t} on audiobook{lib}…",
     ("libby", "audiobook_borrow_download_start"): "🎧 Borrowing {t} on audiobook{lib} and downloading it…",
@@ -120,7 +123,7 @@ WISHLIST_ACQUIRE = {
 }
 INLINE_REASON = {"failed", "never_tried", "enqueue_failed"}
 STARTS = {"libby", "import", "calibre"}
-STANDALONE = {("libby", "shorter_waits")}      # about many books: one plain post, no Book Report (#544)
+STANDALONE = {("libby", "shorter_waits"), ("libby", "needs_you")}      # about many books: one plain post, no Book Report (#544)
 REPLY_ONLY = {"metadata", "cover", "media"}
 SKIP = {("import", "dismiss")}
 SOURCES = {"calibre": "Calibre", "audiobookshelf": "Audiobookshelf"}
@@ -227,6 +230,12 @@ def render(category: str, event: str, level: str, title: Optional[str],
         more = f"\n…and {len(lines) - 25} more on the Holds page" if len(lines) > 25 else ""
         return ("⏩ **Better libraries for your holds.** To move one: Store > Holds > Compare libraries.\n"
                 + "\n".join(f"- {x}" for x in lines[:25]) + more) if lines else None
+    if (category, event) == ("libby", "needs_you"):
+        # The one Bookworm message that pings him: each of these waits for a person (#403).
+        items = d.get("items") or []
+        rows = [f"- **{_safe(i.get('title') or 'A book')}**: {_safe(i.get('text') or '')}" for i in items[:25]]
+        more = [f"…and {len(items) - 25} more on the Holds page"] if len(items) > 25 else []
+        return "\n".join([f"🙋 @{MM_OWNER} **needs you** ({len(items)})", *rows, *more]) if items else None
     t = f"**{_safe(title)}**" if title else "a book"
     if event == "audiobook_download_start" and d.get("borrowed"):
         event = "audiobook_borrow_download_start"
