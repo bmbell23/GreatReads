@@ -842,7 +842,7 @@ async function libbyBorrow(titleId, cardId, btn) {
 
 // Audiobook borrow → download (#191). Unlike the ebook path this drives a headless
 // Libby session to fulfil via the bona-fide (prbn:v) chip, harvest the OverDrive
-// Listen player's MP3 parts into /audiobooks, and auto-return the loan. It's ONE
+// Listen player's MP3 parts into /audiobooks; the loan goes back by itself days later (#556). It's ONE
 // background job in the engine (single global status), pollable while it runs.
 function libbyQueuedText(r) {
     return `Queued behind ${r.behind ? `“${r.behind}”` : 'another audiobook'}`;
@@ -859,7 +859,7 @@ async function libbyBorrowAudiobook(titleId, cardId, btn) {
     let r;
     try {
         r = await GreatReads.apiCall('/libby/audiobook/download', { method: 'POST', silent: true,
-            data: { title_id: titleId, card_id: cardId, title: c.title, borrow: true, return_after: true } });
+            data: { title_id: titleId, card_id: cardId, title: c.title, borrow: true } });
     } catch (e) {
         showToast(libbyErrMsg(e, 'borrow'), 'danger'); reset(); return;
     }

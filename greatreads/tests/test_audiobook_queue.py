@@ -53,7 +53,7 @@ def engine(db, monkeypatch):
 
 def tap(tid, title):
     return libby.libby_audiobook_download(libby.AudiobookDownloadRequest(
-        title_id=tid, card_id="9", title=title, borrow=True, return_after=True), current_user=None)
+        title_id=tid, card_id="9", title=title, borrow=True), current_user=None)
 
 
 def state(tid):
@@ -82,7 +82,7 @@ def test_second_audiobook_queues_then_starts(engine, db):
         engine.finish(message="ok", parts_total=25)
         await asyncio.sleep(0.05)
         await aq.tick()
-        assert engine.started[-1] == {"title_id": "2", "card_id": "9", "borrow": True, "return_after": True}
+        assert engine.started[-1] == {"title_id": "2", "card_id": "9", "borrow": True, "return_after": False}
         assert [j["title_id"] for j in aq.jobs()] == ["3"]
         assert json.loads(json.dumps(await state("2")))["phase"] == "borrow"
         assert (await state("1"))["phase"] == "done"                  # kept after the engine moved on
@@ -101,7 +101,7 @@ def test_busy_with_a_job_we_did_not_start(engine, db):
 
 def test_waits_for_the_last_jobs_outcome_but_not_forever(engine):
     async def go():
-        aq.enqueue({"title_id": "2", "card_id": "9", "title": "B", "borrow": True, "return_after": True})
+        aq.enqueue({"title_id": "2", "card_id": "9", "title": "B", "borrow": True})
         libby.audio_watchers["1"] = "A"
         idle = 0
         for _ in range(aq.WATCHER_GRACE_TICKS):
@@ -115,7 +115,7 @@ def test_waits_for_the_last_jobs_outcome_but_not_forever(engine):
 def test_refused_start_is_logged_and_the_next_goes_on(engine, db):
     async def go():
         for t in ("2", "3"):
-            aq.enqueue({"title_id": t, "card_id": "9", "title": t, "borrow": True, "return_after": True})
+            aq.enqueue({"title_id": t, "card_id": "9", "title": t, "borrow": True})
         engine.refuse = (400, "card expired")
         await aq.tick()
         engine.refuse = None
@@ -129,7 +129,7 @@ def test_refused_start_is_logged_and_the_next_goes_on(engine, db):
 
 def test_queued_job_that_fails_while_running_is_logged(engine, db):
     async def go():
-        aq.enqueue({"title_id": "2", "card_id": "9", "title": "B", "borrow": True, "return_after": True})
+        aq.enqueue({"title_id": "2", "card_id": "9", "title": "B", "borrow": True})
         await aq.tick()
         engine.finish("error", error="no parts", message="Download failed: no parts")
         await asyncio.sleep(0.05)
@@ -139,7 +139,7 @@ def test_queued_job_that_fails_while_running_is_logged(engine, db):
 
 def test_engine_down_keeps_the_job_then_gives_up(engine, db):
     engine.down = True
-    job = {"title_id": "2", "card_id": "9", "title": "B", "borrow": True, "return_after": True}
+    job = {"title_id": "2", "card_id": "9", "title": "B", "borrow": True}
     aq.enqueue(job)
     asyncio.run(aq.tick())
     assert len(aq.jobs()) == 1
@@ -151,14 +151,14 @@ def test_engine_down_keeps_the_job_then_gives_up(engine, db):
 
 
 def test_lost_start_reply_does_not_start_twice(engine):
-    aq.enqueue({"title_id": "2", "card_id": "9", "title": "B", "borrow": True, "return_after": True})
+    aq.enqueue({"title_id": "2", "card_id": "9", "title": "B", "borrow": True})
     engine.state = {"active": True, "phase": "borrow", "title_id": "2", "title": None}
     asyncio.run(aq.tick())
     assert aq.jobs() == [] and engine.started == []
 
 
 def test_cancelling_the_hold_unqueues_it(engine):
-    aq.enqueue({"title_id": "2", "card_id": "9", "title": "B", "borrow": True, "return_after": True})
+    aq.enqueue({"title_id": "2", "card_id": "9", "title": "B", "borrow": True})
     asyncio.run(libby.libby_hold_action("cancel", libby.TitleCardRequest(title_id="2", card_id="9"),
                                         current_user=None))
     assert aq.jobs() == []
@@ -167,7 +167,7 @@ def test_cancelling_the_hold_unqueues_it(engine):
 def test_wishlist_lets_the_queue_go_first(engine, monkeypatch):
     monkeypatch.setattr(wa, "_engine_get", lambda *a, **k: {"active": False})
     assert wa._audiobook_busy() is False
-    aq.enqueue({"title_id": "2", "card_id": "9", "title": "B", "borrow": True, "return_after": True})
+    aq.enqueue({"title_id": "2", "card_id": "9", "title": "B", "borrow": True})
     assert wa._audiobook_busy() is True
 
 
@@ -202,7 +202,7 @@ def test_app_startup_runs_the_queue(engine, monkeypatch):
     monkeypatch.setattr(main, "_start_library_watcher", lambda: None)
     monkeypatch.setattr(aq, "TICK_SECONDS", 0.02)
     url = "/api/libby/audiobook/download"
-    body = {"card_id": "9", "borrow": True, "return_after": True}
+    body = {"card_id": "9", "borrow": True}
     with TestClient(main.app) as c:
         assert "queued" not in c.post(url, json={**body, "title_id": "1", "title": "1984"}).json()
         assert c.post(url, json={**body, "title_id": "2", "title": "B"}).json()["behind"] == "1984"

@@ -115,18 +115,51 @@ def file_there(db, book_id, since: datetime) -> bool | None:
     return None if unsure else False
 
 
-def loan_states(db, loans: list) -> None:
+def empty_records() -> list:
+    """[(title, authors)] of Calibre records with no book in them, left by an import that was
+    cut short. Calibre then refuses the real book as a duplicate (#556)."""
+    from ..config import settings
+    from .import_service import _ro_connect
+    conn = _ro_connect(settings.calibre_db_path)
+    if conn is None:
+        return []
+    try:
+        return conn.execute(
+            "SELECT b.title, (SELECT group_concat(a.name, ' ') FROM books_authors_link l "
+            "JOIN authors a ON a.id = l.author WHERE l.book = b.id) "
+            "FROM books b WHERE NOT EXISTS (SELECT 1 FROM data d WHERE d.book = b.id)").fetchall()
+    except Exception as exc:   # noqa: BLE001 -- only costs the explanation
+        logger.warning("couldn't look for empty Calibre records: %s", exc)
+        return []
+    finally:
+        conn.close()
+
+
+def _blocked(loan: dict, empty: list) -> bool:
+    from ..routes.libby import _tokens
+    who = _tokens(loan.get("author") or "")
+    return loan.get("loanType") != "audiobook" and any(
+        _plain(t) == _plain(loan.get("title")) and (not who or who & _tokens(a or "")) for t, a in empty)
+
+
+def loan_states(db, loans: list, busy=()) -> None:
     """Say on each loan what happens next (#552): "returning" (in the library; ``returnsAt``
-    is when it goes back), "importing", or "not_here"."""
+    is when it goes back), "downloading" (its title id is in ``busy``), "blocked" (an empty
+    Calibre record is in the way), "importing", or "not_here"."""
     from . import card_budget as cb
     from . import libby_autofulfill_service as af
     queue = {_key(p.get("title_id"), p.get("card_id")): p for p in af._get_json(db, af.SETTING_PENDING, [])}
     wait = timedelta(days=cb.min_loan_days(db))
+    empty = empty_records()
     for l in loans:
         p = queue.get(_key(l.get("id"), l.get("cardId")))
         l["state"] = "not_here" if not p else "returning" if p.get("confirmed_at") else "importing"
         if l["state"] == "returning":
             l["returnsAt"] = (af._parse_dt(p.get("borrowed_at", "")) + wait).isoformat()
+        elif str(l.get("id")) in busy:
+            l["state"] = "downloading"
+        elif _blocked(l, empty):
+            l["state"] = "blocked"
 
 
 def _only_graphic(db, book_id) -> bool:
@@ -264,7 +297,7 @@ def reconcile(db, pending: list, loans: list, cards: dict, log: list) -> tuple:
     tracked = {_key(p.get("title_id"), p.get("card_id")) for p in keep}
 
     seen = {k: v for k, v in af._get_json(db, SETTING_LOANS, {}).items() if k in live}
-    stuck, kicks = [], 0
+    stuck, kicks, empty = [], 0, empty_records()
     for l in loans:
         k = _key(l.get("id"), l.get("cardId"))
         if k in tracked:
@@ -288,11 +321,16 @@ def reconcile(db, pending: list, loans: list, cards: dict, log: list) -> tuple:
             continue
         if fmt == "audiobook":
             can = (cards.get(str(l.get("cardId"))) or {}).get("can_harvest")
-            stuck.append((l, "audio", "the audiobook never downloaded. Try Borrow & Download again, or listen in Libby."
-                          if can else "this card can't download audiobooks here. Listen in Libby, or return it from Loans."))
+            stuck.append((l, "audio", "the audiobook never downloaded. Tap Download on the Loans page, or listen in Libby."
+                          if can else "this card can't download audiobooks here. Get it from another library on the "
+                          "Loans page, or listen in Libby."))
             continue
         if not l.get("downloadEligible", True):
             stuck.append((l, "format", "it can't be downloaded, only read in Libby or on a Kindle."))
+            continue
+        if _blocked(l, empty):
+            s.update(tries=0, last_try=None)      # those tries never had a chance
+            stuck.append((l, "empty", "an empty record in Calibre is blocking the import. Delete that record and I'll retry by myself."))
             continue
         why = _card_problem(cards.get(str(l.get("cardId"))))
         if why:
