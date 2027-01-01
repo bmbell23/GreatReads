@@ -71,6 +71,7 @@ MESSAGES = {
     ("libby", "return"): "↩️ Returned {t}{lib} (import confirmed)",
     ("libby", "autofulfill_parked"): "⏸️ Auto-fulfill parked {t} after repeated failures",
     ("libby", "autofulfill_giveup"): "🛑 Gave up confirming the import of {t}; the loan is kept",
+    ("libby", "audiobook_queued"): "🎧 Queued {t} on audiobook{lib}; it starts when the current download finishes",
     ("libby", "audiobook_download_start"): "🎧 Downloading {t} on audiobook{lib}…",
     ("libby", "audiobook_borrow_download_start"): "🎧 Borrowing {t} on audiobook{lib} and downloading it…",
     ("libby", "audiobook_download"): "🎧 Downloaded {t} on audiobook{lib}!",

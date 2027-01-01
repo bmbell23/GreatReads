@@ -25,6 +25,7 @@ engine's existing routes; mostly pass-through, secrets stay server-side:
 """
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -42,6 +43,7 @@ from ..models.user import User
 from ..models.book import Book
 from ..models.inventory import Inventory
 from ..models.external_import import ExternalImport
+from ..services.event_log_service import log_event
 
 logger = logging.getLogger(__name__)
 
@@ -514,45 +516,111 @@ async def libby_audiobook_download(
 ):
     """Kick off a background borrow(optional)+download of an audiobook loan. The
     download runs a headless Libby session (minutes for a full book), so this
-    returns immediately and the UI polls /audiobook/download/status."""
+    returns immediately and the UI polls /audiobook/download/status?title_id=.
+    The engine runs one job at a time: when it is busy the request is queued (#539)
+    and the reply says ``queued: true`` and what it is waiting behind."""
+    from ..services import audiobook_queue_service as aq
+
     if not payload.title_id:
         raise HTTPException(status_code=400, detail="title_id is required.")
     if payload.borrow and not payload.card_id:
         raise HTTPException(status_code=400, detail="card_id is required to borrow.")
-    resp = await _engine_post("/api/audiobook/download", {
-        "title_id": payload.title_id,
-        "card_id": payload.card_id or "",
-        "borrow": payload.borrow,
-        "return_after": payload.return_after,
-    }, timeout=45.0)
+    job = {"title_id": str(payload.title_id), "card_id": payload.card_id or "",
+           "title": payload.title or "", "borrow": bool(payload.borrow),
+           "return_after": bool(payload.return_after)}
+    now = await audiobook_engine_status()
+    if now and now.get("active") and str(now.get("title_id") or "") == job["title_id"]:
+        audiobook_started(job)      # already downloading: never queue it for a second borrow
+        return now
+    running = next((t for tid, t in audio_watchers.items() if tid != job["title_id"]), None)
+    if running is None and not await asyncio.to_thread(aq.jobs):
+        outcome, resp = await launch_audiobook(job)
+        if outcome == "unreachable":
+            _log_audiobook_start_failed(job, resp)
+        if outcome != "busy":
+            return resp
+        running = _json_body(resp).get("title")
 
-    from ..services.event_log_service import log_event
+    position, ahead, added = await asyncio.to_thread(aq.enqueue, job)
+    behind = ahead or running or ""
+    if added:
+        audio_results.pop(job["title_id"], None)
+        log_event("libby", "audiobook_queued", level="info", title=job["title"],
+                  detail={"title_id": job["title_id"], "manual": True, "card_id": job["card_id"],
+                          "position": position, "behind": behind})
+    return {"queued": True, "position": position, "behind": behind, "title_id": job["title_id"]}
 
-    # The engine's /api/audiobook/download only STARTS a background thread and
-    # returns immediately, so `resp.status_code < 400` means "the job was
-    # accepted", NOT "MP3s landed". Logging success here was a lie: harvests that
-    # produced nothing still wrote `audiobook_download success` (#238). A failed
-    # kick-off is still a genuine, immediate failure — log that one now.
-    if resp.status_code >= 400:
-        try:
-            log_event("libby", "audiobook_download_failed", level="error",
-                      title=payload.title or "",
-                      detail={"title_id": payload.title_id, "manual": True,
-                              "phase": "start", "error": f"HTTP {resp.status_code}"})
-        except Exception:
-            pass
-        return resp
 
+# title_id -> title of every job a watcher is following, and the last outcomes by title_id.
+# The engine only remembers its latest job, so the UI asks here how its own book ended (#539).
+audio_watchers: dict = {}
+audio_results: dict = {}
+_AUDIO_RESULTS_KEPT = 50
+
+
+def _json_body(resp: JSONResponse) -> dict:
     try:
-        log_event("libby", "audiobook_download_start", level="info",
-                  title=payload.title or "",
-                  detail={"title_id": payload.title_id, "manual": True,
-                          "borrowed": bool(payload.borrow), "card_id": payload.card_id or ""})
-    except Exception:
-        pass
-    _watch_audiobook_download(payload.title_id, payload.title or "", bool(payload.borrow),
-                              bool(payload.return_after), payload.card_id or "")
-    return resp
+        data = json.loads(resp.body)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def audiobook_engine_status() -> dict | None:
+    """The engine's current audiobook job, or None when it can't be reached."""
+    resp = await _engine_get("/api/audiobook/download/status")
+    return _json_body(resp) if resp.status_code < 400 else None
+
+
+def audiobook_finished(title_id: str, phase: str, message: str, **extra) -> None:
+    audio_results.pop(title_id, None)
+    audio_results[title_id] = {"active": False, "title_id": title_id, "phase": phase,
+                               "message": message, **extra}
+    while len(audio_results) > _AUDIO_RESULTS_KEPT:
+        audio_results.pop(next(iter(audio_results)))
+
+
+def _log_audiobook_start_failed(job: dict, resp: JSONResponse) -> None:
+    error = str(_json_body(resp).get("error") or f"HTTP {resp.status_code}")[:400]
+    audiobook_finished(job["title_id"], "error", f"Download failed: {error}")
+    log_event("libby", "audiobook_download_failed", level="error", title=job["title"],
+              detail={"title_id": job["title_id"], "manual": True, "phase": "start",
+                      "card_id": job["card_id"], "error": error})
+
+
+def audiobook_started(job: dict) -> None:
+    """Log the start and follow the job. A no-op when it is already being followed."""
+    tid = job["title_id"]
+    if tid in audio_watchers:
+        return
+    audio_results.pop(tid, None)
+    log_event("libby", "audiobook_download_start", level="info", title=job["title"],
+              detail={"title_id": tid, "manual": True,
+                      "borrowed": job["borrow"], "card_id": job["card_id"]})
+    _watch_audiobook_download(tid, job["title"], job["borrow"], job["return_after"], job["card_id"])
+
+
+async def launch_audiobook(job: dict) -> tuple[str, JSONResponse]:
+    """Ask the engine to run ``job``. Returns (outcome, engine reply), outcome being:
+    started | busy (it is running another title) | failed (refused, logged) |
+    unreachable (not logged: the queue retries).
+
+    An accepted job has only STARTED. Whether MP3s landed is logged by the watcher (#238)."""
+    resp = await _engine_post("/api/audiobook/download", {
+        "title_id": job["title_id"],
+        "card_id": job["card_id"],
+        "borrow": job["borrow"],
+        "return_after": job["return_after"],
+    }, timeout=45.0)
+    if resp.status_code == 502:
+        return "unreachable", resp
+    if resp.status_code >= 400:
+        _log_audiobook_start_failed(job, resp)
+        return "failed", resp
+    if str(_json_body(resp).get("title_id") or "") != job["title_id"]:
+        return "busy", resp
+    audiobook_started(job)
+    return "started", resp
 
 
 # Poll cadence/ceiling for the harvest watcher. A full audiobook is tens of
@@ -572,18 +640,15 @@ def _watch_audiobook_download(title_id: str, title: str, borrowed: bool, return_
     files actually landed, and a failure carries the engine's real error instead
     of being silently recorded as a success.
     """
-    from ..services.event_log_service import log_event
+    audio_watchers[title_id] = title
 
     async def _run():
         deadline = time.time() + _AUDIOBOOK_MAX_WATCH_SECONDS
         try:
             while time.time() < deadline:
                 await asyncio.sleep(_AUDIOBOOK_POLL_SECONDS)
-                try:
-                    async with httpx.AsyncClient(timeout=20.0) as client:
-                        r = await client.get(f"{LIBBY_ENGINE_URL}/api/audiobook/download/status")
-                    st = r.json() or {}
-                except Exception:
+                st = await audiobook_engine_status()
+                if st is None:
                     continue          # transient engine blip — keep watching
 
                 # The engine runs ONE job at a time and its status is global, so a
@@ -592,12 +657,17 @@ def _watch_audiobook_download(title_id: str, title: str, borrowed: bool, return_
                 got_id = str(st.get("title_id") or "")
                 if got_id and got_id != str(title_id):
                     logger.info("audiobook watcher for %s superseded by %s", title_id, got_id)
+                    audiobook_finished(title_id, "unknown", "")
                     return
 
                 phase = str(st.get("phase") or "")
-                if st.get("active") or phase not in ("done", "error"):
+                if st.get("active") or phase not in ("done", "error", "cancelled"):
                     continue
 
+                audiobook_finished(title_id, phase, str(st.get("message") or ""),
+                                   title=st.get("title"), parts_total=st.get("parts_total"))
+                if phase == "cancelled":
+                    return
                 if phase == "done":
                     log_event("libby", "audiobook_download", level="success", title=title,
                               detail={"title_id": title_id, "manual": True, "card_id": card_id,
@@ -628,6 +698,7 @@ def _watch_audiobook_download(title_id: str, title: str, borrowed: bool, return_
         except Exception as exc:
             logger.warning("audiobook watcher %s failed: %s", title_id, exc)
         finally:
+            audio_watchers.pop(title_id, None)
             _bg_downloads.discard(task)
 
     task = asyncio.create_task(_run())
@@ -635,7 +706,22 @@ def _watch_audiobook_download(title_id: str, title: str, borrowed: bool, return_
 
 
 @router.get("/audiobook/download/status")
-async def libby_audiobook_download_status(current_user: User = Depends(get_current_user)):
+async def libby_audiobook_download_status(title_id: str | None = None,
+                                          current_user: User = Depends(get_current_user)):
+    """The engine's job, or with ``title_id`` that book's own state: queued, running, or
+    how it ended (#539). Never another book's progress."""
+    if title_id:
+        from ..services import audiobook_queue_service as aq
+        queue = await asyncio.to_thread(aq.jobs)
+        for i, job in enumerate(queue):
+            if job["title_id"] == title_id:
+                return {"active": True, "title_id": title_id, "phase": "queued", "position": i + 1}
+        st = await audiobook_engine_status()
+        if st is None:
+            return JSONResponse({"error": "Libby engine is unreachable"}, status_code=502)
+        if str(st.get("title_id") or "") == title_id:
+            return st
+        return audio_results.get(title_id) or {"active": False, "title_id": title_id, "phase": "unknown"}
     return await _engine_get("/api/audiobook/download/status")
 
 
@@ -797,7 +883,11 @@ async def libby_hold_action(
     body: dict = {"title_id": payload.title_id, "card_id": payload.card_id}
     if action == "suspend":
         body["days"] = payload.days if payload.days is not None else 30
-    return await _engine_post(f"/api/holds/{action}", body)
+    resp = await _engine_post(f"/api/holds/{action}", body)
+    if action == "cancel" and resp.status_code < 400:
+        from ..services import audiobook_queue_service as aq
+        await asyncio.to_thread(aq.remove, payload.title_id)   # don't borrow it later (#539)
+    return resp
 
 
 @router.post("/return")

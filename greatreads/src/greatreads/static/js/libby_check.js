@@ -828,6 +828,9 @@ async function libbyBorrow(titleId, cardId, btn) {
 // Libby session to fulfil via the bona-fide (prbn:v) chip, harvest the OverDrive
 // Listen player's MP3 parts into /audiobooks, and auto-return the loan. It's ONE
 // background job in the engine (single global status), pollable while it runs.
+function libbyQueuedText(r) {
+    return `Queued behind ${r.behind ? `“${r.behind}”` : 'another audiobook'}`;
+}
 async function libbyBorrowAudiobook(titleId, cardId, btn) {
     const c = libbyActive; if (!c) return;
     cardId = cardId || _libbySelectedCard();
@@ -837,17 +840,20 @@ async function libbyBorrowAudiobook(titleId, cardId, btn) {
     const orig = btn ? btn.innerHTML : '';
     const reset = () => { if (btn) { btn.disabled = false; btn.innerHTML = orig; } };
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Starting…'; }
+    let r;
     try {
-        await GreatReads.apiCall('/libby/audiobook/download', { method: 'POST', silent: true,
+        r = await GreatReads.apiCall('/libby/audiobook/download', { method: 'POST', silent: true,
             data: { title_id: titleId, card_id: cardId, title: c.title, borrow: true, return_after: true } });
     } catch (e) {
         showToast(libbyErrMsg(e, 'borrow'), 'danger'); reset(); return;
     }
-    showToast(`Downloading “${c.title}” audiobook — this runs in the background (several minutes for a full book).`, 'info');
-    const started = Date.now();
+    showToast(r && r.queued
+        ? `${libbyQueuedText(r)}. “${c.title}” downloads by itself when it's next.`
+        : `Downloading “${c.title}” audiobook — this runs in the background (several minutes for a full book).`, 'info');
+    let started = Date.now();
     const poll = async () => {
         let s = null;
-        try { s = await GreatReads.apiCall('/libby/audiobook/download/status', { silent: true }); } catch (e) {}
+        try { s = await GreatReads.apiCall(`/libby/audiobook/download/status?title_id=${encodeURIComponent(titleId)}`, { silent: true }); } catch (e) {}
         if (s && s.active === false && s.phase) {
             if (s.phase === 'done') {
                 showToast(`“${s.title || c.title}” audiobook downloaded (${s.parts_total} parts) — Audiobookshelf will pick it up.`, 'success');
@@ -860,6 +866,11 @@ async function libbyBorrowAudiobook(titleId, cardId, btn) {
                 reset();
             }
             return;
+        }
+        if (s && s.phase === 'queued') {
+            started = Date.now();   // waiting its turn doesn't count towards the time limit
+            if (btn) btn.innerHTML = '<i class="fas fa-clock me-2"></i>Queued';
+            setTimeout(poll, 10000); return;
         }
         if (Date.now() - started > 30 * 60 * 1000) {
             showToast('Still downloading in the background — check Audiobookshelf shortly.', 'info');
