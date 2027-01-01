@@ -42,6 +42,7 @@ from ..models.reading import Reading
 from ..models.wishlist_acquire import WishlistAcquireState
 from ..routes.libby import (LIBBY_ENGINE_URL, _build_owned_index, _core_tokens, _match_owned,
                             _title_sim, _tokens)
+from . import audiobook_queue_service
 from . import card_budget as cb          # (#357) shared library-card borrow budget
 from . import libby_autofulfill_service as af
 from .event_log_service import log_event
@@ -158,8 +159,11 @@ def _borrow_ebook(title_id: str, card_id: str, title: str) -> tuple:
 
 
 def _audiobook_busy() -> bool:
-    """The engine runs ONE audiobook job at a time (global status)."""
+    """The engine runs ONE audiobook job at a time (global status). Downloads Brandon
+    queued by hand go first (#539)."""
     try:
+        if audiobook_queue_service.jobs():
+            return True
         return bool((_engine_get("/api/audiobook/download/status") or {}).get("active"))
     except Exception:
         return True      # unknown -> assume busy; never start a second job blind

@@ -1,5 +1,6 @@
 """Main FastAPI application."""
 
+import asyncio
 import logging
 import os
 import threading
@@ -409,9 +410,14 @@ async def lifespan(app: FastAPI):
     # Instant Calibre/ABS change watcher (#16) — near-real-time imports.
     library_watcher = _start_library_watcher()
 
+    # Starts queued audiobook downloads when the Libby engine is free (#539).
+    from .services.audiobook_queue_service import run_loop
+    audiobook_queue = asyncio.create_task(run_loop())
+
     yield
 
     # Shutdown
+    audiobook_queue.cancel()
     if scheduler and scheduler.running:
         scheduler.shutdown(wait=False)
     if library_watcher is not None:

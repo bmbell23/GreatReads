@@ -1090,14 +1090,20 @@ async function libbyBorrowHold(titleId, cardId, btn) {
 // chip borrow on the hold's card, MP3 harvest into Audiobookshelf, auto-return.
 async function libbyBorrowHoldAudio(titleId, cardId, btn) {
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Starting…'; }
+    let r;
     try {
-        await GreatReads.apiCall('/libby/audiobook/download', { method: 'POST', data: {
+        r = await GreatReads.apiCall('/libby/audiobook/download', { method: 'POST', data: {
             title_id: titleId, card_id: cardId, title: (btn && btn.dataset.title) || '',
             borrow: true, return_after: true,
         }, silent: true });
     } catch (e) {
         showToast(libbyErrMsg(e, 'borrow'), 'danger');
         if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-headphones me-1"></i>Borrow &amp; Download'; }
+        return;
+    }
+    if (r && r.queued) {   // #539: the engine does one audiobook at a time
+        showToast(`${libbyQueuedText(r)}. It downloads by itself when it's next.`, 'info');
+        if (btn) btn.innerHTML = '<i class="fas fa-clock me-1"></i>Queued';
         return;
     }
     showToast('Borrowing + downloading the audiobook in the background (several minutes) — Audiobookshelf picks it up, then the loan returns itself.', 'success');
