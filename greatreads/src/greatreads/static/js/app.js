@@ -1747,8 +1747,8 @@ function grSortReadings(readings) {
 }
 // Read history in the book popup (#529) and the award it earns (#531). Only finished
 // reads count; current and abandoned ones are listed, planned ones are left out.
-const GR_READ_TIERS = [null, 'Finished', 'Worth a second look', 'Old friend', 'Comfort read', 'Ingrained in my soul'];
-function grReadTier(n) { return Math.min(Math.max(n || 0, 0), 5); }
+const GR_READ_TIERS = [null, 'Finished', 'Twice upon a time', 'Old friend', 'Comfort read', 'Ingrained in my soul', 'Ingrained in my soul'];
+function grReadTier(n) { return Math.min(Math.max(n || 0, 0), 6); }
 function grTimes(n) { return n === 1 ? 'Read once' : n === 2 ? 'Read twice' : `Read ${n} times`; }
 // readings = null while the dates are still loading.
 function grReadAwardHtml(n, readings) {
