@@ -986,30 +986,86 @@ function renderLibby(q) {
 }
 
 // ── Holds / Loans shelves (#163) ─────────────────────────────────────────────
-async function loadLibbyLoansHolds(kind) {
+// #541: `quiet` re-reads behind the cards already on screen (after a pause / resume).
+let _lhHolds = [], _lhPausedOnly = false, _lhGen = 0;
+const _lhBusy = new Set();                       // holds with a pause / resume in flight
+const _lhKey = (titleId, cardId) => `${titleId}|${cardId}`;
+async function loadLibbyLoansHolds(kind, quiet) {
+    const gen = ++_lhGen;
+    shelfGen++;   // a slower reply for the shelf we just left must not draw over this one
     const grid = document.getElementById('booksGrid');
     const sc = document.getElementById('shelfCount');
     cards = []; shelfTotal = 0; shelfLoading = false;   // no pagination for these
-    grid.innerHTML = `<div class="col-12 text-muted text-center py-5"><span class="spinner-border spinner-border-sm me-2"></span>Loading your ${kind}…</div>`;
+    if (!quiet) { _lhHolds = []; grid.innerHTML = `<div class="col-12 text-muted text-center py-5"><span class="spinner-border spinner-border-sm me-2"></span>Loading your ${kind}…</div>`; }
     let r;
-    try { r = await GreatReads.apiCall('/libby/' + kind); }
+    // Each library's hold limit comes from the cards; show the holds without waiting for it.
+    if (kind === 'holds' && !_libbyHarvestCards) libbyLoadHarvestCards().then(() => {
+        if (shelfStatus === 'holds' && _lhHolds.length && gen === _lhGen) renderLibbyHolds();
+    });
+    try { r = await GreatReads.apiCall('/libby/' + kind, { silent: !!quiet }); }
     catch (e) {
-        if (shelfStatus !== kind) return;
+        if (shelfStatus !== kind || gen !== _lhGen || quiet) return;
         grid.innerHTML = `<div class="col-12 text-danger text-center py-5">Couldn’t load your ${kind} — is the Libby engine running?</div>`;
         if (sc) sc.textContent = ''; return;
     }
-    if (shelfStatus !== kind) return;
+    if (shelfStatus !== kind || gen !== _lhGen) return;
     const items = (r && r[kind]) || [];
+    if (kind === 'holds') { _lhHolds = items; if (items.length) return renderLibbyHolds(); }
     if (sc) sc.textContent = items.length ? `${items.length} ${kind === 'holds' ? (items.length === 1 ? 'hold' : 'holds') : (items.length === 1 ? 'loan' : 'loans')}` : '';
     if (!items.length) {
         grid.innerHTML = `<div class="col-12 text-muted text-center py-5"><i class="fas ${kind === 'holds' ? 'fa-clock' : 'fa-book-open-reader'} fa-2x mb-2 d-block"></i>No ${kind} right now.</div>`;
         return;
     }
-    const header = kind === 'holds'
-        ? `<div class="col-12 mb-2"><button class="btn btn-sm btn-outline-primary" onclick="grHoldsToWishlist(this)"
-               title="Make sure every title you have on hold is also on your Wishlist"><i class="fas fa-bookmark me-1"></i>Add all holds to Wishlist</button></div>`
-        : '';
-    grid.innerHTML = header + items.map(it => libbyLoanHoldCard(it, kind)).join('');
+    grid.innerHTML = items.map(it => libbyLoanHoldCard(it, kind)).join('');
+}
+// Holds used per card, tightest first: paused holds take up a slot too (#541).
+function libbyHoldSlotsHtml(holds) {
+    const used = new Map();
+    for (const h of holds) {
+        const id = String(h.cardId), u = used.get(id) || { n: 0, name: h.libraryName || '' };
+        u.n += 1; used.set(id, u);
+    }
+    const rows = [...used].map(([id, u]) => {
+        const c = _libbyCardInfo.get(id) || {};
+        const limit = c.holdLimit != null ? Number(c.holdLimit) : null;
+        return { n: u.n, limit, left: limit != null ? limit - u.n : Infinity,
+            name: c.cardLabel || c.name || u.name, expired: !!c.card_expired };
+    }).sort((x, y) => x.left - y.left);
+    return rows.map(x => `<span class="me-3 d-inline-block${x.left <= 1 ? ' text-warning fw-semibold' : ''}">${esc(x.name)} ${x.n}${x.limit != null ? ' of ' + x.limit : ''}${x.expired ? ' <span class="text-danger">(card expired)</span>' : ''}</span>`).join('');
+}
+function renderLibbyHolds() {
+    const paused = _lhHolds.filter(h => h.suspended);
+    if (!paused.length) _lhPausedOnly = false;
+    const show = _lhPausedOnly ? paused : _lhHolds, n = _lhHolds.length;
+    const sc = document.getElementById('shelfCount');
+    if (sc) sc.textContent = `${n} ${n === 1 ? 'hold' : 'holds'}${paused.length ? ` · ${paused.length} paused` : ''}`;
+    const pausedBtn = paused.length
+        ? `<button class="btn btn-sm ${_lhPausedOnly ? 'btn-warning' : 'btn-outline-warning'} me-1 mb-1" aria-pressed="${_lhPausedOnly}"
+               onclick="libbyTogglePaused()"><i class="fas fa-pause me-1"></i>Paused (${paused.length})</button>` : '';
+    document.getElementById('booksGrid').innerHTML = `<div class="col-12 mb-2">${pausedBtn}<button class="btn btn-sm btn-outline-primary mb-1" onclick="grHoldsToWishlist(this)"
+               title="Make sure every title you have on hold is also on your Wishlist"><i class="fas fa-bookmark me-1"></i>Add all holds to Wishlist</button>
+            <div class="small text-muted mt-1"><span class="me-2">Hold slots used:</span>${libbyHoldSlotsHtml(_lhHolds)}</div></div>`
+        + show.map(it => libbyLoanHoldCard(it, 'holds')).join('');
+}
+function libbyTogglePaused() { _lhPausedOnly = !_lhPausedOnly; renderLibbyHolds(); }
+// Pause / resume from the card. Never cancels or moves the hold; the re-read then shows
+// what Libby really has.
+async function libbySetHoldPaused(titleId, cardId, pause) {
+    const key = _lhKey(titleId, cardId);
+    if (_lhBusy.has(key)) return;
+    _lhBusy.add(key);
+    renderLibbyHolds();
+    try {
+        await GreatReads.apiCall('/libby/holds/' + (pause ? 'suspend' : 'unsuspend'),
+            { method: 'POST', data: { title_id: titleId, card_id: cardId }, silent: true });
+        const h = _lhHolds.find(x => _lhKey(x.id, x.cardId) === key);
+        if (h) h.suspended = pause;
+        showToast(pause ? 'Hold paused. You keep your place in line.' : 'Hold resumed.', 'success');
+    } catch (e) { showToast(libbyErrMsg(e, pause ? 'pause' : 'resume'), 'danger'); }
+    _lhBusy.delete(key);
+    if (shelfStatus !== 'holds') return;
+    renderLibbyHolds();
+    await loadLibbyLoansHolds('holds', true);
 }
 async function grHoldsToWishlist(btn) {
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Adding…'; }
@@ -1048,7 +1104,12 @@ function libbyLoanHoldCard(it, kind) {
         // #497: same popup as Check Libby: every library's wait, move or swap the hold.
         const moveBtn = `<button class="btn btn-sm btn-outline-primary w-100 mt-1" data-title="${esc(it.title || '')}" data-author="${esc(it.author || '')}"
             onclick="grCheckLibby(encodeURIComponent(this.dataset.title),encodeURIComponent(this.dataset.author))"><i class="fas fa-right-left me-1"></i>Compare libraries</button>`;
-        action = it.isAvailable ? borrowBtn + cancelBtn : moveBtn + cancelBtn;
+        // #541: a missed pickup leaves a hold paused until it is resumed by hand.
+        const busy = _lhBusy.has(_lhKey(it.id, it.cardId));
+        const pauseBtn = `<button class="btn btn-sm ${it.suspended ? 'btn-primary' : 'btn-outline-secondary'} w-100 mt-1"${busy ? ' disabled' : ''}
+            onclick="libbySetHoldPaused('${tid}','${cid}',${!it.suspended})">${busy ? '<span class="spinner-border spinner-border-sm me-1"></span>Working…'
+            : it.suspended ? '<i class="fas fa-play me-1"></i>Resume hold' : '<i class="fas fa-pause me-1"></i>Pause hold'}</button>`;
+        action = it.isAvailable ? borrowBtn + cancelBtn : pauseBtn + moveBtn + cancelBtn;
     } else {
         const due = it.expireDate || it.dueDate || it.expires;
         const left = (it.daysLeft != null) ? `${it.daysLeft} day${it.daysLeft === 1 ? '' : 's'} left` : (due ? `Due ${esc(String(due).slice(0, 10))}` : '');
@@ -1116,6 +1177,8 @@ async function libbyCancelHold(titleId, cardId, btn) {
     try { await GreatReads.apiCall('/libby/holds/cancel', { method: 'POST', data: { title_id: titleId, card_id: cardId }, silent: true }); }
     catch (e) { showToast(libbyErrMsg(e, 'cancel'), 'danger'); if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-xmark me-1"></i>Cancel hold'; } return; }
     showToast('Hold cancelled.', 'success');
+    _lhHolds = _lhHolds.filter(h => _lhKey(h.id, h.cardId) !== _lhKey(titleId, cardId));
+    if (shelfStatus === 'holds') loadLibbyLoansHolds('holds', true);
     const col = btn && btn.closest('[class*="col-"]'); if (col) col.remove();
 }
 // #189: (re)download an existing ebook loan into the library — for a loan that
