@@ -21,6 +21,9 @@ class Book(Base):
     author_name_second = Column(VARCHAR)
     author_gender = Column(VARCHAR)
     word_count = Column(Integer)
+    # Where word_count came from (#558): 'ebook' (counted from the file), 'audio' (guessed
+    # from audiobook length), 'typed' (Brandon's own, never overwritten), NULL (unknown).
+    word_count_source = Column(String)
     page_count = Column(Integer)
     date_published = Column(Date)
     universe = Column(VARCHAR)

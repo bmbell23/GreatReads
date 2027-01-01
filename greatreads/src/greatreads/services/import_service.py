@@ -654,14 +654,93 @@ def get_calibre_candidates(db: Session) -> list[dict[str, Any]]:
     return results
 
 
+# Back up the DB before a sync that would correct at least this many word counts.
+_WORD_COUNT_BACKUP_AT = 25
+
+
+def _backup_db(label: str) -> Optional[str]:
+    """Copy the live SQLite DB next to itself; returns the new file's path."""
+    from ..database import engine
+    src_path = engine.url.database
+    if not src_path or src_path == ":memory:":
+        return None
+    stamp = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+    dest_path = Path(src_path).with_name(f"{Path(src_path).stem}-{label}-{stamp}.db")
+    src = sqlite3.connect(src_path)
+    dest = sqlite3.connect(dest_path)
+    try:
+        src.backup(dest)
+    finally:
+        dest.close()
+        src.close()
+    return str(dest_path)
+
+
+def _set_ebook_word_count(book: Book, counts: list[int]) -> bool:
+    """Give ``book`` the count taken from its ebook, replacing any guess (#558).
+
+    ``counts`` has one entry per linked Calibre record. With several, a count the book
+    already has is kept, so two editions can't swap back and forth on every sync.
+    A typed count is never touched. Returns True when the number changed."""
+    if not counts or (book.word_count and book.word_count_source == "typed"):
+        return False
+    new = book.word_count if book.word_count in counts else max(counts)
+    changed = new != book.word_count
+    if changed or book.word_count_source != "ebook":
+        book.word_count = new
+        book.word_count_source = "ebook"
+    return changed
+
+
+def _sync_ebook_word_counts(db: Session, links: list, wc_map: dict[int, int],
+                            with_file: set) -> list[int]:
+    """Make every linked book's word count match its ebook (#558). Returns changed ids.
+
+    Commits on its own, and backs the DB up first when many books would change."""
+    counts: dict[int, list[int]] = {}
+    for link in links:
+        try:
+            cal_id = int(link.external_id)
+        except (TypeError, ValueError):
+            continue
+        if cal_id in with_file and wc_map.get(cal_id):
+            counts.setdefault(link.book_id, []).append(wc_map[cal_id])
+    if not counts:
+        return []
+
+    changed = []
+    for book in db.query(Book).all():
+        old = book.word_count
+        if _set_ebook_word_count(book, counts.get(book.id, [])):
+            changed.append({"id": book.id, "from": old, "to": book.word_count})
+    replaced = [c for c in changed if c["from"]]
+    backup = None
+    if len(replaced) >= _WORD_COUNT_BACKUP_AT:
+        try:
+            backup = _backup_db("pre-word-counts")
+        except Exception:
+            db.rollback()   # no backup, no bulk change
+            raise
+    db.commit()
+    if replaced:
+        logger.info("Corrected %d word counts from Calibre (backup: %s)", len(replaced), backup)
+        from .event_log_service import log_event
+        log_event("metadata", "word_counts_corrected", level="success",
+                  detail={"count": len(replaced), "backup": backup, "books": replaced[:50]})
+    return [c["id"] for c in changed]
+
+
 def refresh_calibre_metadata(db: Session) -> dict[str, Any]:
     """Backfill EMPTY GreatReads fields from Calibre for already-linked books (#147).
 
     GreatReads snapshots Calibre metadata once at import and never refreshes, so a book
     auto-imported with sparse epub metadata (before the user completed it in Calibre)
     stays sparse. This re-reads Calibre for every calibre-linked book and fills ONLY
-    fields that are currently blank — date_published, word_count, series, series_number,
+    fields that are currently blank — date_published, series, series_number,
     universe — never clobbering values the user may have edited (the override layer).
+
+    Word count is the exception: the ebook's real count replaces a guess, and only a
+    typed count is left alone. (#558)
 
     Also marks the ebook owned once Calibre has its file. A sync can link a book in the
     seconds between Calibre writing the record and storing the file, which leaves it
@@ -678,8 +757,14 @@ def refresh_calibre_metadata(db: Session) -> dict[str, Any]:
         b for (b,) in db.query(Inventory.book_id).filter(Inventory.owned_ebook == True)  # noqa: E712
     }
 
-    updated = 0
-    changed: list[int] = []
+    try:
+        changed: list[int] = _sync_ebook_word_counts(
+            db, links, _get_calibre_word_count_map(conn), with_file)
+    except Exception as exc:
+        db.rollback()
+        changed = []
+        logger.warning("Word count sync failed: %s", exc)
+    updated = len(changed)
     for link in links:
         row = rows.get(str(link.external_id))
         if row is None:
@@ -706,10 +791,6 @@ def refresh_calibre_metadata(db: Session) -> dict[str, Any]:
             fills["date_published"] = pub_date
         elif date_bad and book.date_published is not None:
             fills["date_published"] = None   # drop the 0101 junk
-        if not book.word_count:
-            wc = _get_calibre_word_count(conn, cal_id)
-            if wc:
-                fills["word_count"] = wc
         if not book.series and row[6]:
             fills["series"] = row[6]
         if book.series_number is None and row[5] is not None:
@@ -740,8 +821,9 @@ def refresh_calibre_metadata(db: Session) -> dict[str, Any]:
         if fills or tags_added or now_owned:
             for k, v in fills.items():
                 setattr(book, k, v)
-            updated += 1
-            changed.append(book.id)
+            if book.id not in changed:
+                updated += 1
+                changed.append(book.id)
 
     conn.close()
     if updated:
@@ -817,6 +899,7 @@ def import_calibre_book(
             "series": cal_series,
             "series_number": cal_series_num,
             "word_count": word_count,
+            "word_count_source": "ebook" if word_count else None,
             "description": cal_description,
             "public_rating": cal_public_rating,
             "cover": False,
@@ -865,9 +948,9 @@ def import_calibre_book(
         # Merge universe: same logic
         if universe and not book.universe:
             book.universe = universe
-        # Merge word count: fill in if missing
-        if word_count and not book.word_count:
-            book.word_count = word_count
+        # Word count: the ebook's real count replaces a guess (#558)
+        if word_count and has_format:
+            _set_ebook_word_count(book, [word_count])
         # Merge synopsis / public rating: fill only when blank (don't clobber edits)
         if cal_description and not book.description:
             book.description = cal_description
@@ -970,6 +1053,7 @@ def backfill_calibre_word_counts(db: Session) -> dict[str, int]:
         wc = wc_map.get(cal_id)
         if wc:
             book.word_count = wc
+            book.word_count_source = "ebook"
             updated += 1
         else:
             no_calibre_data += 1
@@ -1117,6 +1201,7 @@ def backfill_abs_word_counts(db: Session) -> dict:
         wc = _estimate_word_count(total_seconds)
         if wc:
             book.word_count = wc
+            book.word_count_source = "audio"
             updated += 1
         else:
             no_abs_data += 1
@@ -1509,6 +1594,7 @@ def import_abs_book(
             "series": row[9],
             "series_number": _parse_seq(row[10]),
             "word_count": estimated_wc,
+            "word_count_source": "audio" if estimated_wc else None,
             "narrator": _parse_narrators(row[12]),   # #190
             "audio_duration_seconds": int(total_duration_s) if total_duration_s else None,   # #213
             "cover": False,
@@ -1550,6 +1636,7 @@ def import_abs_book(
         # Merge word count: fill in estimated value if missing
         if estimated_wc and not book.word_count:
             book.word_count = estimated_wc
+            book.word_count_source = "audio"
         # Narrator: fill from ABS if we don't have one (never clobber, #190)
         if not getattr(book, "narrator", None):
             book.narrator = _parse_narrators(row[12])
