@@ -10,7 +10,7 @@ from greatreads.database import engine
 from greatreads.services import paper_map as pm
 
 from .test_paper_start import sitting
-from .test_paper_words import reading, save  # noqa: F401
+from .test_paper_words import day, reading, save  # noqa: F401
 
 
 def epub(toc, docs, manifest_ncx=True):
@@ -163,6 +163,19 @@ def test_confirmed_start_pages_teach_the_map(client, db, lined_up):
     assert len(points()) == 1
     ebook_left_at(client, .5)
     assert client.get(f"/api/readings/{lined_up.id}/paper-start").json()["page"] == 260
+
+
+@pytest.mark.parametrize("end, moves", [(48, False), (50, False), (54, True)])
+def test_a_late_sitting_only_moves_other_formats_forward(client, db, lined_up, end, moves):  # #561
+    ebook_left_at(client, .5)
+    before = client.get("/api/progress/77").json()
+    sitting(client, lined_up, end - 2, end, f"late{end}-{lined_up.id}", late=True, add_minutes=10)
+    after = client.get("/api/progress/77").json()
+    assert after["progress"] == pytest.approx(end / 100) if moves else after == before
+    assert not [p for p in pm.saved(lined_up.book_id)["points"] if p["src"] == "start"]
+    assert day(db, lined_up) == (2000, 10)
+    assert db.execute(text("SELECT words, minutes FROM reading_sessions WHERE id=:i"),
+                      {"i": f"late{end}-{lined_up.id}"}).one() == (2000, 10)
 
 
 def test_a_broken_map_never_loses_the_save(client, db, lined_up, monkeypatch):

@@ -359,6 +359,7 @@ async def update_reading_progress(
     add_minutes: Optional[float] = None,
     flush_id: Optional[str] = None,
     start_confirmed: Optional[bool] = False,
+    late: bool = False,
     request: Request = None,
     db: Session = Depends(get_db)
 ):
@@ -369,6 +370,8 @@ async def update_reading_progress(
     Audio/Ebook (#41/#183 — read the print copy of a book you're also listening to).
     ``start_confirmed=true`` means ``start_percent`` is the page the reader confirmed, so
     the sitting is credited start to finish, wherever other formats left the position (#501).
+    ``late=true`` means the book moved on before this sitting arrived: it is credited as
+    usual, but other formats keep their place unless it ended further on (#561).
 
     This will:
     1. Accept that the user is at current_percent right now
@@ -543,13 +546,14 @@ async def update_reading_progress(
         cal = next((e[1] for e in ext if e[0] == 'calibre'), None)
         abs_id = next((e[1] for e in ext if e[0] == 'audiobookshelf'), None)
         key = str(cal) if cal else (('abs:' + str(abs_id)) if abs_id else None)
-        if key:
+        if key and not (late and current_percent <= prev_percent):
             from ..services import paper_map
             curve = None
             if is_phys_sitting:
                 # A confirmed start page right after an ebook/audiobook session is the same
                 # spot in both, so it teaches the page map (#502).
-                if start_confirmed and session_id and start_percent is not None and db_reading.book.page_count:
+                if (start_confirmed and not late and session_id and start_percent is not None
+                        and db_reading.book.page_count):
                     _learn_start_page(db, key, db_reading.book, start_percent)
                 curve = paper_map.curve_for(db_reading.book_id)
             media_l = (db_reading.media or '').lower()
